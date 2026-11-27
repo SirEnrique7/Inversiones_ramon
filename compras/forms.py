@@ -124,91 +124,84 @@ class AprobarCompraForm(forms.Form):
         return cleaned
 
 
-class RecepcionCompraForm(forms.ModelForm):
-    class Meta:
-        model = Compra
-        fields = [
-            'modalidad_pago', 'fecha_vencimiento',
-            'referencia_documento', 'fecha_recepcion',
-        ]
-        widgets = {
-            'modalidad_pago': forms.Select(
-                attrs={'class': 'form-select', 'id': 'id_modalidad_pago'}
-            ),
-            'fecha_vencimiento': forms.DateInput(
-                format='%Y-%m-%d',
-                attrs={'class': 'form-control', 'type': 'date', 'id': 'id_fecha_vencimiento'}
-            ),
-            'referencia_documento': forms.TextInput(attrs={
-                'class': 'form-control',
-                'placeholder': 'Nro. factura, nota de entrega o referencia'
-            }),
-            'fecha_recepcion': forms.DateTimeInput(
-                format='%Y-%m-%dT%H:%M',
-                attrs={'class': 'form-control', 'type': 'datetime-local'}
-            ),
-        }
-        labels = {
-            'modalidad_pago': 'Modalidad de pago',
-            'fecha_vencimiento': 'Fecha límite (si es crédito)',
-            'referencia_documento': 'Referencia / Nro. de documento',
-            'fecha_recepcion': 'Fecha y hora de recepción',
-        }
+class RecepcionForm(forms.Form):
+    """
+    Cabecera de UNA entrega del proveedor. Las cantidades por renglón se
+    validan aparte (compras/services.py::validar_lineas) porque dependen de lo
+    que aún está pendiente de cada producto.
+    En la primera entrega se pacta la modalidad de pago; en las siguientes
+    queda fija (los campos se muestran bloqueados).
+    """
+    modalidad_pago = forms.ChoiceField(
+        choices=[('', '— Seleccione —')] + Compra.PAGO_CHOICES, required=False,
+        label='Modalidad de pago',
+        widget=forms.Select(attrs={'class': 'form-select', 'id': 'id_modalidad_pago'}),
+    )
+    fecha_vencimiento = forms.DateField(
+        required=False, label='Fecha límite (si es crédito)',
+        widget=forms.DateInput(format='%Y-%m-%d',
+                               attrs={'class': 'form-control', 'type': 'date',
+                                      'id': 'id_fecha_vencimiento'}),
+    )
+    referencia_documento = forms.CharField(
+        max_length=100, label='Guía / factura del proveedor',
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Nro. de guía, factura o nota de entrega'}),
+    )
+    fecha_recepcion = forms.DateTimeField(
+        label='Fecha y hora de recepción',
+        input_formats=['%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M',
+                       '%Y-%m-%d %H:%M:%S'],
+        widget=forms.DateTimeInput(format='%Y-%m-%dT%H:%M',
+                                   attrs={'class': 'form-control', 'type': 'datetime-local'}),
+    )
+    observacion = forms.CharField(
+        required=False, label='Observaciones de la entrega',
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2,
+                                     'placeholder': 'Ej.: caja golpeada, faltó parte del pedido...'}),
+    )
+
+    def __init__(self, *args, compra=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.compra = compra
+        self.primera = compra is None or compra.modalidad_pago is None
+        if not self.primera:
+            # Modalidad ya pactada: se muestra bloqueada
+            self.fields['modalidad_pago'].disabled = True
+            self.fields['fecha_vencimiento'].disabled = True
+            self.initial['modalidad_pago'] = compra.modalidad_pago
+            self.initial['fecha_vencimiento'] = compra.fecha_vencimiento
+
+    def clean_fecha_recepcion(self):
+        from django.utils import timezone
+        from datetime import timedelta
+        f = self.cleaned_data['fecha_recepcion']
+        if f > timezone.now() + timedelta(minutes=5):
+            raise forms.ValidationError('La fecha de recepción no puede estar en el futuro.')
+        return f
 
     def clean(self):
         cleaned = super().clean()
-        modalidad = cleaned.get('modalidad_pago')
-        venc = cleaned.get('fecha_vencimiento')
-        ref = (cleaned.get('referencia_documento') or '').strip()
-
-        if not ref:
-            self.add_error('referencia_documento', 'La referencia del documento es obligatoria para auditoría.')
-        elif len(ref) < 3:
-            self.add_error('referencia_documento', 'La referencia debe tener al menos 3 caracteres.')
-        else:
-            cleaned['referencia_documento'] = ref
-
-        if modalidad == 'credito' and not venc:
-            self.add_error('fecha_vencimiento', 'Debe indicar la fecha límite de pago para crédito.')
+        if self.primera:
+            modalidad = cleaned.get('modalidad_pago')
+            if modalidad not in ('contado', 'credito'):
+                self.add_error('modalidad_pago', 'Indique la modalidad de pago.')
+            if modalidad == 'credito' and not cleaned.get('fecha_vencimiento'):
+                self.add_error('fecha_vencimiento',
+                               'Debe indicar la fecha límite de pago para crédito.')
         return cleaned
 
 
-class DetalleRecepcionForm(forms.ModelForm):
-    class Meta:
-        model = DetalleCompra
-        fields = ['cantidad_recibida']
-        widgets = {
-            'cantidad_recibida': forms.NumberInput(attrs={
-                'class': 'form-control text-center fw-bold', 
-                'min': '0'
-            })
-        }
-        labels = {'cantidad_recibida': 'Recibido'}
-
-    def clean_cantidad_recibida(self):
-        cantidad_recibida = self.cleaned_data.get('cantidad_recibida')
-        
-        # RECTIFICACIÓN: Programación defensiva para evitar desperfectos si la instancia está vacía
-        if self.instance and hasattr(self.instance, 'cantidad_pedida'):
-            cantidad_pedida = self.instance.cantidad_pedida
-            
-            if cantidad_recibida is None:
-                raise forms.ValidationError('Este campo es obligatorio.')
-            if cantidad_recibida < 0:
-                raise forms.ValidationError('La cantidad recibida no puede ser negativa.')
-            if cantidad_recibida > cantidad_pedida:
-                raise forms.ValidationError(f'No puede recibir más de lo solicitado originalmente ({cantidad_pedida}).')
-                
-        return cantidad_recibida
-
-
-# RECTIFICACIÓN CRÍTICA: Definición del Formset para el proceso de Recepción Física en Almacén
-DetalleRecepcionFormSet = inlineformset_factory(
-    Compra, DetalleCompra,
-    form=DetalleRecepcionForm,
-    extra=0,
-    can_delete=False,  # En la recepción no se borran ítems de la orden original, se reciben en 0 o en su valor correspondiente
-)
+class MotivoForm(forms.Form):
+    """Motivo obligatorio para cerrar con faltante o anular una orden."""
+    motivo = forms.CharField(
+        min_length=10, label='Motivo',
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3,
+                                     'placeholder': 'Explique qué ocurrió con el proveedor...'}),
+        error_messages={'min_length': 'Explique el motivo con al menos 10 caracteres.',
+                        'required': 'El motivo es obligatorio.'},
+    )
 
 
 class MarcarPagadoForm(forms.Form):

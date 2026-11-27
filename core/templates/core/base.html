@@ -212,6 +212,14 @@
     <a href="{% url 'inventario:lista_solicitudes' %}" class="sidebar-link {% if 'solicitud' in request.resolver_match.url_name %}active{% endif %}">
       <i class="bi bi-send"></i> Solicitudes
     </a>
+    <a href="{% url 'inventario:lista_ajustes' %}" class="sidebar-link {% if 'ajuste' in request.resolver_match.url_name %}active{% endif %}">
+      <i class="bi bi-sliders"></i> Ajustes de stock
+    </a>
+    {% if user.es_admin %}
+    <a href="{% url 'inventario:lista_conteos' %}" class="sidebar-link {% if 'conteo' in request.resolver_match.url_name %}active{% endif %}">
+      <i class="bi bi-clipboard-check"></i> Toma de inventario
+    </a>
+    {% endif %}
 
     <div class="nav-section mt-1">Compras</div>
     <a href="{% url 'compras:lista_compras' %}" class="sidebar-link {% if 'compra' in request.resolver_match.url_name %}active{% endif %}">

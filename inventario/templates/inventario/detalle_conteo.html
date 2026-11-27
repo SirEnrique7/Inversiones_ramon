@@ -1,0 +1,29 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}{{ conteo.numero }} — Inversiones Ramón{% endblock %}
+{% block topbar_titulo %}Toma de inventario {{ conteo.numero }}{% endblock %}
+{% block topbar_acciones %}<a href="{% url 'inventario:lista_conteos' %}" class="btn btn-sm btn-outline-secondary">Volver</a>{% endblock %}
+{% block contenido %}
+<div class="row g-3 mb-3">
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Estado</div>
+    {% if conteo.estado == 'finalizado' %}<span class="badge bg-success">Finalizada</span>{% else %}<span class="badge bg-secondary">Anulada</span>{% endif %}</div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Productos con diferencia</div><div class="fs-4 fw-bold">{{ con_diferencia }}</div></div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Faltante valorizado</div><div class="fs-5 fw-bold text-danger">Bs. {{ valor_faltante|floatformat:2 }}</div></div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Sobrante valorizado</div><div class="fs-5 fw-bold text-success">Bs. {{ valor_sobrante|floatformat:2 }}</div></div></div></div>
+</div>
+<div class="card"><div class="card-body p-0 table-responsive">
+  <table class="table table-sm align-middle mb-0">
+    <thead class="table-light"><tr><th>Producto</th><th class="text-center">Sistema (al abrir)</th><th class="text-center">Contado</th><th class="text-center">Diferencia</th><th>Ajuste generado</th></tr></thead>
+    <tbody>
+    {% for d in detalles %}
+      <tr>
+        <td>{{ d.producto.nombre }}</td>
+        <td class="text-center">{{ d.stock_sistema }}</td>
+        <td class="text-center">{{ d.cantidad_fisica|default_if_none:"—" }}</td>
+        <td class="text-center fw-bold {% if d.diferencia and d.diferencia > 0 %}text-success{% elif d.diferencia %}text-danger{% endif %}">{% if d.diferencia %}{{ d.diferencia|stringformat:"+d" }}{% elif d.diferencia == 0 %}0{% else %}—{% endif %}</td>
+        <td>{% if d.ajuste %}<a href="{% url 'inventario:detalle_ajuste' d.ajuste.pk %}"><code>{{ d.ajuste.numero }}</code></a>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endblock %}

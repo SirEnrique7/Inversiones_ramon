@@ -14,7 +14,7 @@ def solo_admin(view_func):
         rol_usuario = getattr(request.user, 'rol', None)
         if rol_usuario != 'admin':
             messages.error(request, 'No tienes permiso para acceder a esta sección.')
-            return redirect('core:dashboard')
+            return redirect('inventario:dashboard')
             
         return view_func(request, *args, **kwargs)
     return wrapper
@@ -31,7 +31,7 @@ def solo_encargado(view_func):
         rol_usuario = getattr(request.user, 'rol', None)
         if rol_usuario != 'encargado':
             messages.error(request, 'Esta sección es solo para encargados.')
-            return redirect('core:dashboard')
+            return redirect('inventario:dashboard')
             
         return view_func(request, *args, **kwargs)
     return wrapper

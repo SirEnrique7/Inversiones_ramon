@@ -3,6 +3,14 @@ from .models import Producto, Categoria, Proveedor, SolicitudInventario
 
 
 class ProductoForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            # Producto existente: el stock solo cambia por compras, ventas o AJUSTES.
+            self.fields['stock_actual'].disabled = True
+            self.fields['stock_actual'].help_text = (
+                'Bloqueado: para corregir el stock use un Ajuste de inventario.')
+
     class Meta:
         model  = Producto
         fields = [
@@ -19,7 +27,8 @@ class ProductoForm(forms.ModelForm):
             'precio_venta':   forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01', 'min': '0'}),
             'stock_actual':   forms.NumberInput(attrs={'class': 'form-control', 'min': '0'}),
             'stock_minimo':   forms.NumberInput(attrs={'class': 'form-control', 'min': '1'}),
-            'dias_cobertura': forms.NumberInput(attrs={'class': 'form-control', 'min': '1', 'max': '30'}),
+            'dias_cobertura': forms.NumberInput(attrs={'class': 'form-control', 'min': '1', 'max': '90',
+                                                        'placeholder': 'Dejar vacío para heredar de categoría'}),
             'activo':         forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
         labels = {
@@ -31,7 +40,7 @@ class ProductoForm(forms.ModelForm):
             'precio_venta':  'Precio de venta (Bs)',
             'stock_actual':  'Stock actual',
             'stock_minimo':  'Stock mínimo',
-            'dias_cobertura': 'Días de cobertura',
+            'dias_cobertura': 'Días de cobertura (vacío = heredar de categoría)',
             'activo':         'Producto activo',
         }
 
@@ -49,10 +58,20 @@ class ProductoForm(forms.ModelForm):
 class CategoriaForm(forms.ModelForm):
     class Meta:
         model  = Categoria
-        fields = ['nombre', 'descripcion']
+        fields = ['nombre', 'descripcion', 'dias_cobertura_default']
         widgets = {
             'nombre':      forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Nombre de la categoría'}),
             'descripcion': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+            'dias_cobertura_default': forms.NumberInput(attrs={
+                'class': 'form-control', 'min': '1', 'max': '90',
+                'placeholder': 'Dejar vacío para usar 7 días por defecto'
+            }),
+        }
+        labels = {
+            'dias_cobertura_default': 'Días de cobertura predeterminados',
+        }
+        help_texts = {
+            'dias_cobertura_default': 'Los productos de esta categoría que no tengan valor propio usarán este número.',
         }
 
 
@@ -135,4 +154,87 @@ class ResponderSolicitudForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2,
                                     'placeholder': 'Razón del rechazo u observación (opcional)'})
+    )
+
+# ══════════════════════════════════════════════════════════════
+# AJUSTES DE INVENTARIO
+# ══════════════════════════════════════════════════════════════
+from .models import AjusteInventario, ConteoFisico  # noqa: E402
+
+
+class AjusteInventarioForm(forms.ModelForm):
+    # El sentido puede inferirse del motivo (merma siempre resta, sobrante siempre suma)
+    sentido = forms.ChoiceField(
+        choices=[('', 'Automático según el motivo')] + AjusteInventario.SENTIDO_CHOICES,
+        required=False, label='¿Suma o resta?',
+        widget=forms.Select(attrs={'class': 'form-select', 'id': 'id_sentido'}),
+    )
+
+    class Meta:
+        model = AjusteInventario
+        fields = ['producto', 'motivo', 'sentido', 'cantidad', 'descripcion']
+        widgets = {
+            'producto':    forms.Select(attrs={'class': 'form-select', 'id': 'id_producto'}),
+            'motivo':      forms.Select(attrs={'class': 'form-select', 'id': 'id_motivo'}),
+            'cantidad':    forms.NumberInput(attrs={'class': 'form-control', 'min': '1'}),
+            'descripcion': forms.Textarea(attrs={
+                'class': 'form-control', 'rows': 3,
+                'placeholder': 'Qué pasó, dónde, quién lo detectó... (mínimo 10 caracteres)'}),
+        }
+        labels = {'cantidad': 'Cantidad de unidades', 'descripcion': 'Justificación'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['producto'].queryset = Producto.objects.filter(activo=True).order_by('nombre')
+        self.fields['producto'].label_from_instance = (
+            lambda p: f'{p.codigo or "—"} · {p.nombre} (stock: {p.stock_actual})')
+        self.fields['producto'].empty_label = '— Seleccione un producto —'
+        self.fields['motivo'].choices = [('', '— Seleccione el motivo —')] + AjusteInventario.MOTIVO_CHOICES
+
+    def clean(self):
+        cleaned = super().clean()
+        motivo, sentido = cleaned.get('motivo'), cleaned.get('sentido')
+        producto, cantidad = cleaned.get('producto'), cleaned.get('cantidad')
+
+        if motivo in AjusteInventario.MOTIVOS:
+            permitido = AjusteInventario.sentido_permitido(motivo)
+            if permitido != 'ambos':
+                if sentido and sentido != permitido:
+                    nombre = 'una salida (−)' if permitido == 'salida' else 'una entrada (+)'
+                    self.add_error('sentido', f'Este motivo solo puede ser {nombre}.')
+                else:
+                    cleaned['sentido'] = permitido           # inferido
+            elif not sentido:
+                self.add_error('sentido', 'Indique si el ajuste suma o resta unidades.')
+
+        # Revisión preventiva (la definitiva ocurre al aprobar, con el stock bloqueado)
+        sentido = cleaned.get('sentido')
+        if producto and cantidad and sentido == 'salida' and cantidad > producto.stock_actual:
+            self.add_error(
+                'cantidad',
+                f'"{producto.nombre}" solo tiene {producto.stock_actual} unidades; '
+                f'no se pueden descontar {cantidad}.')
+        return cleaned
+
+
+class RechazoAjusteForm(forms.Form):
+    motivo_rechazo = forms.CharField(
+        min_length=5, label='Motivo del rechazo',
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+        error_messages={'min_length': 'Indica el motivo del rechazo (mínimo 5 caracteres).',
+                        'required': 'Indica el motivo del rechazo.'},
+    )
+
+
+class NuevoConteoForm(forms.Form):
+    categoria = forms.ModelChoiceField(
+        queryset=Categoria.objects.all().order_by('nombre'), required=False,
+        empty_label='Todas las categorías (inventario completo)',
+        label='Categoría a contar',
+        widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    observacion = forms.CharField(
+        required=False, label='Observaciones',
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2,
+                                     'placeholder': 'Ej.: conteo de cierre de mes, almacén principal'}),
     )

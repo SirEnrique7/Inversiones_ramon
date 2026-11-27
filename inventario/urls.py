@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, api
+from . import views, api, views_ajustes
 
 app_name = 'inventario'
 
@@ -29,6 +29,23 @@ urlpatterns = [
     path('solicitudes/nueva/', views.crear_solicitud, name='crear_solicitud'),
     path('solicitudes/<int:pk>/responder/', views.responder_solicitud, name='responder_solicitud'),
     
+    # AJUSTES DE INVENTARIO
+    path('ajustes/', views_ajustes.lista_ajustes, name='lista_ajustes'),
+    path('ajustes/nuevo/', views_ajustes.crear_ajuste, name='crear_ajuste'),
+    path('ajustes/<int:pk>/', views_ajustes.detalle_ajuste, name='detalle_ajuste'),
+    path('ajustes/<int:pk>/aprobar/', views_ajustes.aprobar_ajuste, name='aprobar_ajuste'),
+    path('ajustes/<int:pk>/rechazar/', views_ajustes.rechazar_ajuste, name='rechazar_ajuste'),
+
+    # KARDEX
+    path('productos/<int:pk>/kardex/', views_ajustes.kardex_producto, name='kardex_producto'),
+
+    # TOMA DE INVENTARIO FÍSICO
+    path('conteos/', views_ajustes.lista_conteos, name='lista_conteos'),
+    path('conteos/nuevo/', views_ajustes.nuevo_conteo, name='nuevo_conteo'),
+    path('conteos/<int:pk>/', views_ajustes.detalle_conteo, name='detalle_conteo'),
+    path('conteos/<int:pk>/capturar/', views_ajustes.capturar_conteo, name='capturar_conteo'),
+    path('conteos/<int:pk>/anular/', views_ajustes.anular_conteo, name='anular_conteo'),
+
     # ENDPOINTS ASÍNCRONOS (APIs)
     path('api/sugerencia/', api.api_sugerencia_cantidad, name='api_sugerencia'),
     path('api/producto/',   api.api_producto_info,       name='api_producto'),

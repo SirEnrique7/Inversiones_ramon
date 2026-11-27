@@ -21,10 +21,37 @@
           El producto <strong>dejará de aparecer</strong> en listas y formularios de venta/compra,
           pero su historial de movimientos se conservará intacto.
         </div>
-        <form method="post" class="d-flex gap-2 mt-3">
+
+        {# ── Advertencia adicional cuando hay unidades en inventario ── #}
+        {% if con_stock %}
+        <div class="alert alert-danger d-flex align-items-start gap-2">
+          <i class="bi bi-exclamation-triangle-fill fs-5 mt-1 flex-shrink-0"></i>
+          <div>
+            <strong>Atención:</strong> Este producto tiene
+            <strong>{{ producto.stock_actual }} unidades</strong> en inventario.
+            Al desactivarlo <em>no se eliminará</em> el stock, pero el producto
+            ya no podrá venderse ni comprarse hasta que sea reactivado.
+          </div>
+        </div>
+        {% endif %}
+
+        <form method="post" class="mt-3">
           {% csrf_token %}
-          <button type="submit" class="btn btn-warning">Desactivar</button>
-          <a href="{% url 'inventario:detalle_producto' producto.pk %}" class="btn btn-outline-secondary">Cancelar</a>
+          {% if con_stock %}
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" id="confirmarStock"
+                   name="confirmar_stock" value="si" required>
+            <label class="form-check-label text-danger fw-semibold" for="confirmarStock">
+              Entiendo que el producto tiene stock y aún así deseo desactivarlo.
+            </label>
+          </div>
+          {% else %}
+          <input type="hidden" name="confirmar_stock" value="si">
+          {% endif %}
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-warning">Desactivar</button>
+            <a href="{% url 'inventario:detalle_producto' producto.pk %}" class="btn btn-outline-secondary">Cancelar</a>
+          </div>
         </form>
       </div>
     </div>

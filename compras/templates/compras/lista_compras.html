@@ -3,7 +3,7 @@
 {% block topbar_titulo %}Órdenes de compra{% endblock %}
 
 {% block topbar_acciones %}
-<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=excel"
+<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=csv"
    class="btn btn-sm btn-outline-success">
   <i class="bi bi-file-earmark-excel me-1"></i>Exportar Excel
 </a>
@@ -20,6 +20,7 @@
     {% if estado == val %}
       {% if val == 'pendiente' %}btn-warning text-dark
       {% elif val == 'aprobada' %}btn-success
+      {% elif val == 'parcial' %}btn-warning text-dark
       {% elif val == 'recibida' %}btn-primary
       {% elif val == 'rechazada' %}btn-danger
       {% elif val == 'cancelada' %}btn-secondary
@@ -89,7 +90,7 @@
             {% endif %}
             
             <td>
-              {% if c.estado == 'recibida' %}
+              {% if c.estado == 'recibida' or c.estado == 'parcial' %}
                 {% if c.modalidad_pago == 'credito' %}
                   {% if c.pagado %}
                     <span class="badge bg-success-subtle text-success border border-success-subtle">Crédito saldado</span>
@@ -106,7 +107,8 @@
             <td>
               {% if c.estado == 'pendiente' %}<span class="badge bg-warning text-dark">Pendiente</span>
               {% elif c.estado == 'aprobada' %}<span class="badge bg-success">Aprobada</span>
-              {% elif c.estado == 'recibida' %}<span class="badge bg-primary">Recibida</span>
+              {% elif c.estado == 'parcial' %}<span class="badge bg-warning text-dark">Parcial</span>
+              {% elif c.estado == 'recibida' %}<span class="badge bg-primary">Recibida</span>{% if c.cerrada_con_faltante %} <span class="badge bg-warning text-dark" title="Cerrada con faltante">Faltante</span>{% endif %}
               {% elif c.estado == 'rechazada' %}<span class="badge bg-danger">Rechazada</span>
               {% elif c.estado == 'cancelada' %}<span class="badge bg-secondary">Cancelada</span>
               {% endif %}

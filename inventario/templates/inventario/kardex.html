@@ -1,0 +1,58 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}Kardex — {{ producto.nombre }}{% endblock %}
+{% block topbar_titulo %}Kardex — {{ producto.nombre }}{% endblock %}
+
+{% block topbar_acciones %}
+  <a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=excel" class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1"></i>Exportar Excel</a>
+  <a href="{% url 'inventario:crear_ajuste' %}?producto={{ producto.pk }}" class="btn btn-sm btn-outline-warning"><i class="bi bi-sliders me-1"></i>Ajustar stock</a>
+  <a href="{% url 'inventario:detalle_producto' producto.pk %}" class="btn btn-sm btn-outline-secondary">Volver</a>
+{% endblock %}
+
+{% block contenido %}
+<div class="row g-3 mb-3">
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Stock actual</div><div class="fs-4 fw-bold">{{ producto.stock_actual }}</div></div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Entradas (filtro)</div><div class="fs-4 fw-bold text-success">+{{ entradas }}</div></div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Salidas (filtro)</div><div class="fs-4 fw-bold text-danger">−{{ salidas }}</div></div></div></div>
+  <div class="col-sm-3"><div class="card"><div class="card-body py-2"><div class="text-muted small">Integridad del kardex</div>
+    {% if integridad is None %}<span class="badge bg-secondary">Sin saldos registrados</span>
+    {% elif integridad %}<span class="badge bg-success"><i class="bi bi-shield-check"></i> Cuadra con el stock</span>
+    {% else %}<span class="badge bg-danger"><i class="bi bi-exclamation-octagon"></i> No cuadra (último saldo {{ ultimo_saldo }})</span>{% endif %}
+  </div></div></div>
+</div>
+
+<form method="get" class="card card-body mb-3 py-2"><div class="row g-2 align-items-end">
+  <div class="col-md-3"><select name="tipo" class="form-select form-select-sm"><option value="">Todos los tipos</option>
+    {% for v, l in tipos %}<option value="{{ v }}" {% if tipo == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><input type="date" name="desde" value="{{ desde }}" class="form-control form-control-sm"></div>
+  <div class="col-md-3"><input type="date" name="hasta" value="{{ hasta }}" class="form-control form-control-sm"></div>
+  <div class="col-md-3 d-grid"><button class="btn btn-sm btn-primary">Filtrar</button></div>
+</div></form>
+
+<div class="card"><div class="card-body p-0 table-responsive">
+  <table class="table table-sm table-hover align-middle mb-0">
+    <thead><tr><th>Fecha</th><th>Tipo</th><th>Referencia</th><th>Detalle</th>
+      <th class="text-center">Entrada</th><th class="text-center">Salida</th>
+      <th class="text-center">Saldo ant.</th><th class="text-center">Saldo</th><th>Usuario</th></tr></thead>
+    <tbody>
+    {% for m in movimientos %}
+      <tr>
+        <td class="small">{{ m.fecha|date:"d/m/Y H:i" }}</td>
+        <td><span class="badge {% if m.tipo == 'entrada' or m.tipo == 'ajuste_pos' %}bg-success{% elif m.tipo == 'salida' or m.tipo == 'ajuste_neg' %}bg-danger{% else %}bg-secondary{% endif %}">{{ m.get_tipo_display }}</span></td>
+        <td><code>{{ m.referencia|default:"—" }}</code></td>
+        <td class="small">{{ m.motivo|default:"—" }}</td>
+        <td class="text-center text-success fw-bold">{% if m.delta and m.delta > 0 %}{{ m.cantidad }}{% endif %}</td>
+        <td class="text-center text-danger fw-bold">{% if m.delta and m.delta < 0 %}{{ m.cantidad }}{% endif %}</td>
+        <td class="text-center text-muted">{{ m.stock_anterior|default_if_none:"—" }}</td>
+        <td class="text-center fw-bold">{{ m.stock_resultante|default_if_none:"—" }}</td>
+        <td class="small">{{ m.usuario.username|default:"Sistema" }}</td>
+      </tr>
+    {% empty %}<tr><td colspan="9" class="text-center py-4 text-muted">Sin movimientos.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if page_obj.has_other_pages %}<div class="card-footer d-flex justify-content-between small">
+  <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+  <span>{% if page_obj.has_previous %}<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>{% endif %}
+        {% if page_obj.has_next %}&nbsp;<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}page={{ page_obj.next_page_number }}">Siguiente →</a>{% endif %}</span></div>{% endif %}
+</div>
+{% endblock %}

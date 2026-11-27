@@ -89,6 +89,48 @@
     </a>
   </div>
 
+  <div class="col-sm-6 col-lg-4">
+    <a href="{% url 'reportes:ajustes' %}" class="text-decoration-none">
+      <div class="card h-100 card-hover">
+        <div class="card-body d-flex gap-3 align-items-start">
+          <div class="stat-icon rojo flex-shrink-0"><i class="bi bi-sliders"></i></div>
+          <div>
+            <div class="fw-bold mb-1">Mermas y Ajustes</div>
+            <div class="text-muted small">Pérdidas, sobrantes y mercancía dañada, valorizadas al costo.</div>
+          </div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+  <div class="col-sm-6 col-lg-4">
+    <a href="{% url 'reportes:proveedores' %}" class="text-decoration-none">
+      <div class="card h-100 card-hover">
+        <div class="card-body d-flex gap-3 align-items-start">
+          <div class="stat-icon azul flex-shrink-0"><i class="bi bi-truck"></i></div>
+          <div>
+            <div class="fw-bold mb-1">Cumplimiento de Proveedores</div>
+            <div class="text-muted small">Qué porcentaje de lo pedido entrega cada proveedor y cuánto llega dañado.</div>
+          </div>
+        </div>
+      </div>
+    </a>
+  </div>
+
+  <div class="col-sm-6 col-lg-4">
+    <a href="{% url 'reportes:margen' %}" class="text-decoration-none">
+      <div class="card h-100 card-hover">
+        <div class="card-body d-flex gap-3 align-items-start">
+          <div class="stat-icon verde flex-shrink-0"><i class="bi bi-graph-up-arrow"></i></div>
+          <div>
+            <div class="fw-bold mb-1">Margen de Ganancia</div>
+            <div class="text-muted small">Ingresos, costos y margen bruto por producto en el período seleccionado.</div>
+          </div>
+        </div>
+      </div>
+    </a>
+  </div>
+
 </div>
 
 {% if tasa %}

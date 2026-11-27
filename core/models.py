@@ -135,12 +135,18 @@ class AuditoriaAccion(models.Model):
         ('crear_producto',    'Producto creado'),
         ('editar_producto',   'Producto editado'),
         ('ajuste_stock',      'Ajuste manual de stock'),
+        ('crear_ajuste',      'Ajuste de inventario solicitado'),
+        ('aprobar_ajuste',    'Ajuste de inventario aprobado'),
+        ('rechazar_ajuste',   'Ajuste de inventario rechazado'),
+        ('conteo_fisico',     'Toma de inventario físico'),
         # Compras
         ('crear_compra',    'Orden de compra creada'),
         ('aprobar_compra',  'Orden de compra aprobada'),
         ('rechazar_compra', 'Orden de compra rechazada'),
         ('cancelar_compra', 'Orden de compra cancelada'),
         ('recibir_compra',  'Recepción de mercancía registrada'),
+        ('cerrar_compra_faltante', 'Orden cerrada con faltante'),
+        ('anular_compra',   'Orden aprobada anulada (no entregada)'),
         ('pago_proveedor',  'Pago a proveedor registrado'),
         # Ventas
         ('crear_venta',     'Venta procesada'),

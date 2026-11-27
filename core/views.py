@@ -198,8 +198,8 @@ def dashboard(request):
         compras_estados = dict(
             Compra.objects.values_list('estado').annotate(c=Count('id'))
         )
-        estado_labels  = ['Pendiente', 'Aprobada', 'Recibida', 'Rechazada', 'Cancelada']
-        estado_keys    = ['pendiente', 'aprobada', 'recibida', 'rechazada', 'cancelada']
+        estado_labels  = ['Pendiente', 'Aprobada', 'Parcial', 'Recibida', 'Rechazada', 'Cancelada']
+        estado_keys    = ['pendiente', 'aprobada', 'parcial', 'recibida', 'rechazada', 'cancelada']
         estado_valores = [compras_estados.get(k, 0) for k in estado_keys]
 
         # ── Chart 3: top 5 productos stock crítico ──
@@ -297,6 +297,31 @@ def dashboard(request):
                          f'vence{"n" if cpp_proximas > 1 else ""} en los próximos 7 días.',
                 'url':   '/cuentas-pagar/',
                 'label': 'Ver cuentas',
+            })
+
+        # 6. Ajustes de inventario esperando aprobación
+        from inventario.models import AjusteInventario
+        aj_pendientes = AjusteInventario.objects.filter(estado='pendiente').count()
+        if aj_pendientes:
+            alertas.append({
+                'tipo':  'warning',
+                'icono': 'bi-sliders',
+                'texto': f'{aj_pendientes} ajuste{"s" if aj_pendientes > 1 else ""} de inventario '
+                         f'espera{"n" if aj_pendientes > 1 else ""} su aprobación.',
+                'url':   '/inventario/ajustes/?estado=pendiente',
+                'label': 'Revisar ajustes',
+            })
+
+        # 7. Órdenes de compra con entrega parcial (mercancía aún por llegar)
+        parciales = Compra.objects.filter(estado='parcial').count()
+        if parciales:
+            alertas.append({
+                'tipo':  'info',
+                'icono': 'bi-hourglass-split',
+                'texto': f'{parciales} orden{"es" if parciales > 1 else ""} de compra con entrega parcial: '
+                         f'aún falta mercancía por llegar.',
+                'url':   '/compras/?estado=parcial',
+                'label': 'Ver órdenes',
             })
 
         context.update({

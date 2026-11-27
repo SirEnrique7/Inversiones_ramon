@@ -16,11 +16,13 @@ from typing import TYPE_CHECKING
 
 from django.db.models import F as Fexpr
 from .models import Compra, DetalleCompra
+from django.core.exceptions import ValidationError
 from .forms  import (
     CompraForm, DetalleCompraFormSet,
-    AprobarCompraForm, RecepcionCompraForm,
-    DetalleRecepcionForm, MarcarPagadoForm,
+    AprobarCompraForm, RecepcionForm,
+    MotivoForm, MarcarPagadoForm,
 )
+from . import services
 from core.models             import AuditoriaAccion, TasaCambio
 from core.models_bimonetario import CuentaPorPagar
 from core.decorators_core    import login_requerido, solo_admin
@@ -58,29 +60,65 @@ def lista_compras(request):
 
     qs = qs.order_by('-fecha_creacion')
 
-    # ── Exportar a Excel ──
-    # Se acepta también 'csv' como alias por compatibilidad con enlaces o
-    # marcadores antiguos, pero siempre se entrega un .xlsx real — ya no
-    # se genera CSV en ningún caso.
-    if request.GET.get('export') in ('excel', 'csv'):
-        from core.excel_utils import exportar_excel
-        headers = [
-            'N° Referencia', 'Fecha Creación', 'Proveedor', 'Estado',
-            'Total Bs', 'Fecha Estimada', 'Creada por',
+    # ── Exportar Excel ──────────────────────────────────────────
+    if request.GET.get('export') == 'csv':
+        from core.excel_export import ExcelExporter, nueva_respuesta_excel
+        from django.utils.timezone import localtime
+
+        response = nueva_respuesta_excel('compras.xlsx')
+
+        exp = ExcelExporter(
+            titulo='Reporte de Órdenes de Compra',
+            empresa='Inversiones Ramón',
+        )
+        filtro_label = ''
+        if estado:
+            filtro_label = f'Filtro: Estado = {dict(Compra.ESTADO_CHOICES).get(estado, estado)}'
+        if q:
+            filtro_label += f'  |  Búsqueda: "{q}"'
+
+        HEADERS = [
+            'N° Referencia', 'Fecha Creación', 'Proveedor', 'RIF Proveedor',
+            'Estado', 'Total ordenado Bs.', 'Total recibido Bs.', 'Unid. pendientes',
+            'Modalidad Pago', 'Fecha Estimada',
+            'Fecha Recepción', 'Creada por', 'Aprobada por',
         ]
-        filas = [
-            [
-                c.numero_referencia,
-                c.fecha_creacion.strftime('%d/%m/%Y'),
-                c.proveedor.nombre,
-                c.get_estado_display(),
-                c.total,
-                c.fecha_estimada.strftime('%d/%m/%Y') if c.fecha_estimada else '',
-                c.creada_por.get_nombre_completo() if c.creada_por else '',
-            ]
-            for c in qs
-        ]
-        return exportar_excel('Compras', headers, filas, 'compras.xlsx')
+        COL_WIDTHS = [16, 15, 28, 16, 22, 17, 17, 12, 16, 15, 15, 22, 22]
+        ws = exp.crear_hoja(
+            'Compras', headers=HEADERS, col_widths=COL_WIDTHS,
+            subtitulo=filtro_label or f'Total registros: {qs.count()}',
+        )
+
+        COL_MONEDA = {5, 6}   # Total ordenado / recibido Bs.
+        fila = 5
+        for compra in qs:
+            exp.escribir_fila_datos(ws, fila, [
+                compra.numero_referencia,
+                compra.fecha_creacion.strftime('%d/%m/%Y') if compra.fecha_creacion else '',
+                compra.proveedor.nombre if compra.proveedor else '',
+                compra.proveedor.rif if compra.proveedor else '',
+                compra.get_estado_display(),
+                float(compra.total) if compra.total else 0.0,
+                float(compra.total_recibido) if compra.total_recibido else 0.0,
+                compra.unidades_pendientes if compra.estado in ('parcial', 'recibida') else '',
+                compra.get_modalidad_pago_display() if compra.modalidad_pago else '—',
+                compra.fecha_estimada.strftime('%d/%m/%Y') if compra.fecha_estimada else '',
+                compra.fecha_recepcion.strftime('%d/%m/%Y') if compra.fecha_recepcion else '',
+                compra.creada_por.get_nombre_completo() if compra.creada_por else '',
+                compra.aprobada_por.get_nombre_completo() if compra.aprobada_por else '',
+            ], formato_moneda=list(COL_MONEDA))
+            fila += 1
+
+        # Fila de totales
+        from django.db.models import Sum
+        agg = qs.aggregate(t=Sum('total'), r=Sum('total_recibido'))
+        exp.escribir_fila_totales(ws, fila, [
+            f'TOTAL — {qs.count()} orden(es)', '', '', '', '',
+            float(agg['t'] or 0), float(agg['r'] or 0), '', '', '', '', '', '',
+        ], label_col=0)
+
+        exp.guardar_en_response(response)
+        return response
 
     pendientes = Compra.objects.filter(estado='pendiente').count() if request.user.es_admin() else 0
 
@@ -164,12 +202,7 @@ def crear_compra(request):
         else:
             messages.error(request, 'Revisa los errores en el formulario de productos.')
     else:
-        # Si se llegó con ?proveedor=X (por ejemplo, desde el botón de
-        # Reportes → Abastecimiento Crítico), preseleccionamos ese mismo
-        # proveedor en el formulario — antes quedaba vacío aunque las
-        # sugerencias mostradas sí correspondían a ese proveedor.
-        initial = {'proveedor': proveedor_id} if proveedor_id else {}
-        form    = CompraForm(initial=initial)
+        form    = CompraForm()
         formset = DetalleCompraFormSet(queryset=DetalleCompra.objects.none(), prefix='form')
 
     return render(request, 'compras/form_compra.html', {
@@ -194,11 +227,17 @@ def detalle_compra(request, pk):
 
     detalles = compra.detalles.select_related('producto').all()
     cuenta   = getattr(compra, 'cuenta_por_pagar', None)
+    recepciones = (
+        compra.recepciones
+        .select_related('recibida_por')
+        .prefetch_related('detalles__detalle_compra__producto')
+    )
 
     return render(request, 'compras/detalle_compra.html', {
-        'compra':   compra,
-        'detalles': detalles,
-        'cuenta':   cuenta,
+        'compra':      compra,
+        'detalles':    detalles,
+        'cuenta':      cuenta,
+        'recepciones': recepciones,
     })
 
 
@@ -254,124 +293,159 @@ def aprobar_compra(request, pk):
 # ─────────────────────────────────────────────
 @solo_admin
 def recibir_compra(request, pk):
-    compra: 'CompraConDetalles' = get_object_or_404(Compra, pk=pk, estado='aprobada') # type: ignore
-    detalles = compra.detalles.select_related('producto').all()
+    """
+    Registra UNA entrega del proveedor. Una orden puede recibirse en varias
+    entregas; lo dañado no ingresa al stock; el pendiente queda a la vista.
+    (Las reglas viven en compras/services.py::procesar_recepcion.)
+    """
+    compra: 'CompraConDetalles' = get_object_or_404(Compra, pk=pk, estado__in=['aprobada', 'parcial'])  # type: ignore
+    detalles = list(compra.detalles.select_related('producto').order_by('pk'))
 
-    RecepcionFormSet = modelformset_factory(
-        DetalleCompra,
-        form=DetalleRecepcionForm,
-        extra=0,
-    )
+    def _filas_desde_post(post):
+        return [{
+            'd': d,
+            'aceptada': post.get(f'aceptada_{d.pk}', ''),
+            'danada':   post.get(f'danada_{d.pk}', ''),
+            'motivo':   post.get(f'motivo_{d.pk}', ''),
+        } for d in detalles]
 
     if request.method == 'POST':
-        form_recepcion = RecepcionCompraForm(request.POST, instance=compra)
-        formset        = RecepcionFormSet(request.POST, queryset=detalles)
+        form  = RecepcionForm(request.POST, compra=compra)
+        filas = _filas_desde_post(request.POST)
 
-        if form_recepcion.is_valid() and formset.is_valid():
-            with transaction.atomic():
-                # Lock de la compra para evitar doble recepción simultánea
-                compra_locked = (
-                    Compra.objects
-                    .select_for_update()
-                    .get(pk=compra.pk)
+        if form.is_valid():
+            cd = form.cleaned_data
+            lineas = {
+                d.pk: {
+                    'aceptada': request.POST.get(f'aceptada_{d.pk}'),
+                    'danada':   request.POST.get(f'danada_{d.pk}'),
+                    'motivo':   request.POST.get(f'motivo_{d.pk}'),
+                } for d in detalles
+            }
+            try:
+                recepcion = services.procesar_recepcion(
+                    compra.pk, request.user,
+                    fecha_recepcion=cd['fecha_recepcion'],
+                    referencia_documento=cd['referencia_documento'],
+                    modalidad_pago=cd.get('modalidad_pago'),
+                    fecha_vencimiento=cd.get('fecha_vencimiento'),
+                    observacion=cd.get('observacion', ''),
+                    lineas=lineas,
                 )
-                if compra_locked.estado != 'aprobada':
-                    messages.error(request, 'Esta orden ya fue procesada por otra sesión.')
-                    return redirect('compras:detalle_compra', pk=compra.pk)
-
-                # Desconectamos temporalmente la señal que recalcula el total de la compra.
-                # Esto evita que cada DetalleCompra.save() dispare un compra.save() intermedio
-                # mientras el estado de la compra aún es 'aprobada', lo que crearía una ventana
-                # de inconsistencia transitoria dentro de la misma transacción atómica.
-                # El total se calcula explícitamente más abajo, antes del único compra.save() final.
-                from django.db.models.signals import post_save, post_delete
-                from compras.models import actualizar_total_compra
-                post_save.disconnect(actualizar_total_compra, sender=DetalleCompra)
-                post_delete.disconnect(actualizar_total_compra, sender=DetalleCompra)
-                try:
-                    formset.save()
-                finally:
-                    post_save.connect(actualizar_total_compra, sender=DetalleCompra)
-                    post_delete.connect(actualizar_total_compra, sender=DetalleCompra)
-
-                recepcion = form_recepcion.save(commit=False)
-
-                # Incrementar stock con lock por producto para evitar condición de carrera
-                for detalle in compra.detalles.select_related('producto').all():
-                    if detalle.cantidad_recibida > 0:
-                        prod = (
-                            Producto.objects
-                            .select_for_update()
-                            .get(pk=detalle.producto_id)
-                        )
-                        prod.stock_actual += detalle.cantidad_recibida
-                        prod.save(update_fields=['stock_actual'])
-
-                        MovimientoInventario.objects.create(
-                            producto=prod,
-                            tipo='entrada',
-                            cantidad=detalle.cantidad_recibida,
-                            motivo=f'Recepción {compra.numero_referencia} — {compra.proveedor.nombre}',
-                            usuario=request.user,
-                        )
-
-                # Asignamos todos los campos de recepción ANTES de cualquier save().
-                # ORDEN CORRECTO:
-                # 1. Calcular el total en memoria (sin persistir aún)
-                # 2. Asignar todos los campos de estado y recepción
-                # 3. Un único save() que persiste todo de forma atómica.
-                # Esto elimina la ventana donde la BD quedaría con total calculado
-                # pero estado='aprobada' si hubiera un crash entre operaciones.
-                resultado = compra.detalles.aggregate(t=Sum('subtotal'))['t']
-                compra.total = resultado or Decimal('0.00')
-
-                tasa_obj = TasaCambio.tasa_vigente()
-                tasa     = tasa_obj.tasa_bs_usd if tasa_obj else None
-
-                compra.estado            = 'recibida'
-                compra.fecha_recepcion   = recepcion.fecha_recepcion or timezone.now()
-                compra.modalidad_pago    = recepcion.modalidad_pago
-                compra.fecha_vencimiento = recepcion.fecha_vencimiento
-                compra.pagado            = recepcion.modalidad_pago == 'contado'
-
-                # Un solo save() persiste total + estado + todos los campos de recepción
-                compra.save()
-
-                if not compra.pagado:
-                    cpp = CuentaPorPagar(
-                        proveedor        = compra.proveedor,
-                        compra           = compra,
-                        saldo_restante   = compra.total,
-                        fecha_vencimiento = compra.fecha_vencimiento,
-                        registrada_por   = request.user,
-                    )
-                    cpp.fijar_conversion(compra.total, tasa)
-                    cpp.save()
-
-            AuditoriaAccion.registrar(
-                usuario=request.user, accion='recibir_compra',
-                descripcion=f'Recepción registrada: {compra.numero_referencia}. Pago: {compra.get_modalidad_pago_display()}. Ref: {compra.referencia_documento}',
-                request=request, objeto_tipo='Compra', objeto_id=compra.pk,
-            )
-
-            messages.success(
-                request,
-                'Recepción registrada. Stock actualizado. ' +
-                ('Cuenta por pagar generada.' if compra.modalidad_pago == 'credito' else 'Pago registrado al contado.')
-            )
-            return redirect('compras:detalle_compra', pk=compra.pk)
+            except ValidationError as exc:
+                for msg in exc.messages:
+                    messages.error(request, msg)
+            else:
+                compra.refresh_from_db()
+                aceptadas = sum(x.cantidad_aceptada for x in recepcion.detalles.all())
+                danadas   = sum(x.cantidad_danada for x in recepcion.detalles.all())
+                AuditoriaAccion.registrar(
+                    usuario=request.user, accion='recibir_compra',
+                    descripcion=(
+                        f'Recepción {recepcion.codigo}: {aceptadas} aceptadas, {danadas} dañadas. '
+                        f'Orden ahora "{compra.get_estado_display()}". '
+                        f'Pago: {compra.get_modalidad_pago_display()}. '
+                        f'Doc: {recepcion.referencia_documento}'
+                    ),
+                    request=request, objeto_tipo='Compra', objeto_id=compra.pk,
+                )
+                partes = [f'Recepción {recepcion.codigo} registrada: {aceptadas} unidades ingresaron al stock.']
+                if danadas:
+                    partes.append(f'{danadas} dañadas NO ingresaron (reclamo al proveedor).')
+                if compra.estado == 'parcial':
+                    partes.append(f'Quedan {compra.unidades_pendientes} unidades por recibir.')
+                elif compra.estado == 'aprobada':
+                    partes.append('La orden sigue pendiente: no llegó mercancía utilizable.')
+                else:
+                    partes.append('Orden completa.')
+                if compra.modalidad_pago == 'credito' and recepcion.valor_aceptado_bs > 0:
+                    partes.append('Cuenta por pagar actualizada por lo aceptado.')
+                (messages.warning if (danadas or compra.estado != 'recibida') else messages.success)(
+                    request, ' '.join(partes))
+                return redirect('compras:detalle_compra', pk=compra.pk)
         else:
             messages.error(request, 'Revisa los errores antes de continuar.')
     else:
-        form_recepcion = RecepcionCompraForm(instance=compra)
-        formset        = RecepcionFormSet(queryset=detalles)
+        from django.utils import timezone as _tz
+        form = RecepcionForm(
+            compra=compra,
+            initial={
+                'fecha_recepcion': _tz.localtime(_tz.now()).replace(second=0, microsecond=0),
+                'modalidad_pago': compra.modalidad_pago or '',
+            },
+        )
+        # Lo más común: llega todo lo pendiente → se precarga para confirmar
+        filas = [{'d': d, 'aceptada': d.pendiente, 'danada': 0, 'motivo': ''} for d in detalles]
 
     return render(request, 'compras/recibir_compra.html', {
-        'compra':          compra,
-        'detalles':        detalles,
-        'form_recepcion':  form_recepcion,
-        'formset':         formset,
-        'formset_detalle': zip(formset, detalles),
+        'compra': compra,
+        'form':   form,
+        'filas':  filas,
+        'primera_recepcion': form.primera,
+    })
+
+
+# ─────────────────────────────────────────────
+# CERRAR CON FALTANTE / ANULAR ORDEN APROBADA
+# ─────────────────────────────────────────────
+@solo_admin
+def cerrar_faltante(request, pk):
+    compra = get_object_or_404(Compra, pk=pk, estado='parcial')
+    if request.method == 'POST':
+        form = MotivoForm(request.POST)
+        if form.is_valid():
+            try:
+                services.cerrar_con_faltante(compra.pk, request.user, form.cleaned_data['motivo'])
+            except ValidationError as exc:
+                for msg in exc.messages:
+                    messages.error(request, msg)
+            else:
+                compra.refresh_from_db()
+                AuditoriaAccion.registrar(
+                    usuario=request.user, accion='cerrar_compra_faltante',
+                    descripcion=(f'Orden {compra.numero_referencia} cerrada con faltante de '
+                                 f'{compra.unidades_pendientes} unidades. Motivo: {compra.motivo_cierre}'),
+                    request=request, objeto_tipo='Compra', objeto_id=compra.pk,
+                )
+                messages.warning(
+                    request,
+                    f'Orden {compra.numero_referencia} cerrada con un faltante de '
+                    f'{compra.unidades_pendientes} unidades. Solo se adeuda lo recibido '
+                    f'(Bs. {compra.total_recibido:,.2f}).')
+                return redirect('compras:detalle_compra', pk=compra.pk)
+    else:
+        form = MotivoForm()
+    return render(request, 'compras/cerrar_faltante.html', {
+        'compra': compra, 'form': form, 'modo': 'cerrar',
+        'detalles': compra.detalles.select_related('producto'),
+    })
+
+
+@solo_admin
+def anular_compra(request, pk):
+    compra = get_object_or_404(Compra, pk=pk, estado='aprobada')
+    if request.method == 'POST':
+        form = MotivoForm(request.POST)
+        if form.is_valid():
+            try:
+                services.anular_orden_aprobada(compra.pk, request.user, form.cleaned_data['motivo'])
+            except ValidationError as exc:
+                for msg in exc.messages:
+                    messages.error(request, msg)
+            else:
+                compra.refresh_from_db()
+                AuditoriaAccion.registrar(
+                    usuario=request.user, accion='anular_compra',
+                    descripcion=f'Orden {compra.numero_referencia} anulada (no entregada). Motivo: {compra.motivo_cierre}',
+                    request=request, objeto_tipo='Compra', objeto_id=compra.pk,
+                )
+                messages.warning(request, f'Orden {compra.numero_referencia} anulada.')
+                return redirect('compras:detalle_compra', pk=compra.pk)
+    else:
+        form = MotivoForm()
+    return render(request, 'compras/cerrar_faltante.html', {
+        'compra': compra, 'form': form, 'modo': 'anular',
+        'detalles': compra.detalles.select_related('producto'),
     })
 
 

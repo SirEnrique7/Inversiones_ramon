@@ -59,6 +59,11 @@
             <div class="col-md-4">
               <label class="form-label fw-semibold">{{ form.stock_actual.label }}</label>
               {{ form.stock_actual }}
+              {% if producto %}
+              <div class="form-text"><i class="bi bi-lock-fill"></i> Para corregir el stock use un
+                <a href="{% url 'inventario:crear_ajuste' %}?producto={{ producto.pk }}">Ajuste de inventario</a>
+                (queda con motivo, aprobación y kardex).</div>
+              {% endif %}
               {% if form.stock_actual.errors %}<div class="text-danger small mt-1">{{ form.stock_actual.errors }}</div>{% endif %}
             </div>
             

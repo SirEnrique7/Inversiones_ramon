@@ -4,7 +4,7 @@
 {% block topbar_titulo %}Productos{% endblock %}
 
 {% block topbar_acciones %}
-  <a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=excel"
+  <a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=csv"
      class="btn btn-sm btn-outline-success">
     <i class="bi bi-file-earmark-excel me-1"></i>Exportar Excel
   </a>

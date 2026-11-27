@@ -1,0 +1,35 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}Toma de inventario — Inversiones Ramón{% endblock %}
+{% block topbar_titulo %}Toma de inventario físico{% endblock %}
+{% block topbar_acciones %}
+  <a href="{% url 'inventario:nuevo_conteo' %}" class="btn btn-sm btn-primary"><i class="bi bi-plus-lg me-1"></i>Nueva toma</a>
+{% endblock %}
+
+{% block contenido %}
+<div class="alert alert-info small py-2"><i class="bi bi-info-circle-fill me-1"></i>
+  Una toma de inventario compara lo que <strong>hay físicamente en el almacén</strong> contra lo que dice el sistema.
+  Al finalizarla, cada diferencia se convierte automáticamente en un ajuste (con kardex y auditoría).</div>
+<div class="card"><div class="card-body p-0 table-responsive">
+  <table class="table table-hover align-middle mb-0">
+    <thead><tr><th>N°</th><th>Alcance</th><th>Estado</th><th>Abierta por</th><th>Inicio</th><th>Fin</th><th></th></tr></thead>
+    <tbody>
+    {% for c in conteos %}
+      <tr>
+        <td><code>{{ c.numero }}</code></td>
+        <td>{{ c.categoria.nombre|default:"Inventario completo" }}</td>
+        <td>{% if c.estado == 'abierto' %}<span class="badge bg-warning text-dark">En captura</span>
+            {% elif c.estado == 'finalizado' %}<span class="badge bg-success">Finalizada</span>
+            {% else %}<span class="badge bg-secondary">Anulada</span>{% endif %}</td>
+        <td class="small">{{ c.creado_por.get_nombre_completo|default:"—" }}</td>
+        <td class="small">{{ c.fecha_inicio|date:"d/m/Y H:i" }}</td>
+        <td class="small">{{ c.fecha_fin|date:"d/m/Y H:i"|default:"—" }}</td>
+        <td class="text-end">
+          {% if c.estado == 'abierto' %}<a class="btn btn-sm btn-primary" href="{% url 'inventario:capturar_conteo' c.pk %}">Continuar</a>
+          {% else %}<a class="btn btn-sm btn-outline-primary" href="{% url 'inventario:detalle_conteo' c.pk %}">Ver</a>{% endif %}
+        </td>
+      </tr>
+    {% empty %}<tr><td colspan="7" class="text-center py-4 text-muted">Aún no se ha hecho ninguna toma de inventario.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endblock %}

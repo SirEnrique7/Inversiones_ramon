@@ -1,0 +1,74 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}{{ ajuste.numero }} — Inversiones Ramón{% endblock %}
+{% block topbar_titulo %}Ajuste {{ ajuste.numero }}{% endblock %}
+
+{% block topbar_acciones %}
+  <a href="{% url 'inventario:lista_ajustes' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Volver</a>
+{% endblock %}
+
+{% block contenido %}
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="card shadow-sm">
+      <div class="card-header fw-bold d-flex justify-content-between">
+        <span>{{ ajuste.get_motivo_display }}</span>
+        {% if ajuste.estado == 'pendiente' %}<span class="badge bg-warning text-dark">Pendiente de aprobación</span>
+        {% elif ajuste.estado == 'aprobado' %}<span class="badge bg-success">Aprobado</span>
+        {% else %}<span class="badge bg-danger">Rechazado</span>{% endif %}
+      </div>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-6"><div class="text-muted small">Producto</div>
+            <a href="{% url 'inventario:detalle_producto' ajuste.producto.pk %}" class="fw-bold text-decoration-none">{{ ajuste.producto.nombre }}</a>
+            <div class="small text-muted"><code>{{ ajuste.producto.codigo }}</code></div></div>
+          <div class="col-3"><div class="text-muted small">Cambio</div>
+            <div class="fs-4 fw-bold {% if ajuste.sentido == 'entrada' %}text-success{% else %}text-danger{% endif %}">{{ ajuste.delta|stringformat:"+d" }}</div></div>
+          <div class="col-3"><div class="text-muted small">Valor al costo</div>
+            <div class="fs-6 fw-bold">Bs. {{ ajuste.valor_bs|floatformat:2 }}</div></div>
+          {% if ajuste.estado == 'aprobado' %}
+          <div class="col-12"><div class="p-2 bg-light rounded">
+            Stock: <strong>{{ ajuste.stock_anterior }}</strong> → <strong>{{ ajuste.stock_nuevo }}</strong> unidades
+            <a class="small ms-2" href="{% url 'inventario:kardex_producto' ajuste.producto.pk %}">ver kardex</a></div></div>
+          {% endif %}
+          <div class="col-12"><div class="text-muted small">Justificación</div>
+            <div class="p-2 bg-light rounded">{{ ajuste.descripcion }}</div></div>
+          {% if ajuste.conteo %}
+          <div class="col-12 small text-muted"><i class="bi bi-clipboard-check me-1"></i>Generado por la toma de inventario
+            <a href="{% url 'inventario:detalle_conteo' ajuste.conteo.pk %}">{{ ajuste.conteo.numero }}</a></div>
+          {% endif %}
+          {% if ajuste.motivo_rechazo %}
+          <div class="col-12"><div class="text-muted small">Motivo del rechazo</div>
+            <div class="p-2 bg-danger-subtle text-danger rounded fw-semibold">{{ ajuste.motivo_rechazo }}</div></div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-footer small text-muted">
+        Solicitado por <strong>{{ ajuste.solicitado_por.get_nombre_completo|default:"—" }}</strong> el {{ ajuste.fecha_solicitud|date:"d/m/Y H:i" }}
+        {% if ajuste.resuelto_por %} · Resuelto por <strong>{{ ajuste.resuelto_por.get_nombre_completo }}</strong> el {{ ajuste.fecha_resolucion|date:"d/m/Y H:i" }}{% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if ajuste.estado == 'pendiente' and user.es_admin %}
+  <div class="col-lg-5">
+    <div class="card shadow-sm border-success mb-3">
+      <div class="card-header fw-bold text-success">Aprobar y aplicar al stock</div>
+      <div class="card-body">
+        <p class="small mb-2">Stock actual de <strong>{{ ajuste.producto.nombre }}</strong>: <strong>{{ ajuste.producto.stock_actual }}</strong>.
+          Al aprobar, el sistema bloquea el producto y valida que el stock nunca quede negativo.</p>
+        <form method="post" action="{% url 'inventario:aprobar_ajuste' ajuste.pk %}">{% csrf_token %}
+          <button class="btn btn-success w-100"><i class="bi bi-check-lg me-1"></i>Aprobar ajuste</button></form>
+      </div>
+    </div>
+    <div class="card shadow-sm border-danger">
+      <div class="card-header fw-bold text-danger">Rechazar</div>
+      <div class="card-body">
+        <form method="post" action="{% url 'inventario:rechazar_ajuste' ajuste.pk %}">{% csrf_token %}
+          {{ rechazo_form.motivo_rechazo }}
+          <button class="btn btn-outline-danger w-100 mt-2">Rechazar (el stock no cambia)</button></form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

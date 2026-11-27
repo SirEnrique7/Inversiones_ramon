@@ -3,6 +3,12 @@
 {% block topbar_titulo %}Detalle del producto{% endblock %}
 
 {% block topbar_acciones %}
+  <a href="{% url 'inventario:kardex_producto' producto.pk %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-journal-text me-1"></i>Kardex
+  </a>
+  <a href="{% url 'inventario:crear_ajuste' %}?producto={{ producto.pk }}" class="btn btn-sm btn-outline-warning">
+    <i class="bi bi-sliders me-1"></i>Ajustar stock
+  </a>
   {% if user.es_admin %}
   <a href="{% url 'inventario:editar_producto' producto.pk %}" class="btn btn-sm btn-outline-primary">
     <i class="bi bi-pencil me-1"></i>Editar
@@ -95,7 +101,8 @@
 
   <div class="col-12">
     <div class="card">
-      <div class="card-header">Últimos movimientos de inventario</div>
+      <div class="card-header d-flex justify-content-between">Últimos movimientos de inventario
+        <a href="{% url 'inventario:kardex_producto' producto.pk %}" class="small">Ver kardex completo →</a></div>
       <div class="card-body p-0 table-responsive">
         {% if movimientos %}
         <table class="table table-hover mb-0">
@@ -115,6 +122,8 @@
               <td>
                 {% if m.tipo == 'entrada' %}<span class="badge bg-success">Entrada</span>
                 {% elif m.tipo == 'salida' %}<span class="badge bg-danger">Salida</span>
+                {% elif m.tipo == 'ajuste_pos' %}<span class="badge bg-info text-dark">Ajuste +</span>
+                {% elif m.tipo == 'ajuste_neg' %}<span class="badge bg-warning text-dark">Ajuste −</span>
                 {% else %}<span class="badge bg-secondary">Ajuste</span>{% endif %}
               </td>
               <td>{{ m.cantidad }}</td>

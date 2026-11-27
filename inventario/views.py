@@ -67,32 +67,116 @@ def lista_productos(request):
 
     qs = qs.order_by('nombre')
 
-    # ── Exportar a Excel ──
-    # Se acepta también 'csv' como alias por compatibilidad con enlaces o
-    # marcadores antiguos, pero siempre se entrega un .xlsx real — ya no
-    # se genera CSV en ningún caso.
-    if request.GET.get('export') in ('excel', 'csv'):
-        from core.excel_utils import exportar_excel
-        headers = [
+    # ── Exportar Excel ──────────────────────────────────────────
+    if request.GET.get('export') == 'csv':
+        from core.excel_export import (
+            ExcelExporter, nueva_respuesta_excel,
+            COLOR_NEGATIVO, COLOR_POSITIVO, COLOR_NEUTRO,
+        )
+        from inventario.models import MovimientoInventario
+
+        response = nueva_respuesta_excel('inventario.xlsx')
+
+        filtro_parts = []
+        if query:
+            filtro_parts.append(f'Búsqueda: "{query}"')
+        if categoria:
+            from inventario.models import Categoria as Cat
+            cat_obj = Cat.objects.filter(pk=categoria).first()
+            filtro_parts.append(f'Categoría: {cat_obj.nombre if cat_obj else categoria}')
+        if solo_bajos:
+            filtro_parts.append('Solo stock bajo mínimo')
+        filtro_label = '  |  '.join(filtro_parts) if filtro_parts else f'Total productos: {qs.count()}'
+
+        exp = ExcelExporter('Reporte de Inventario', 'Inversiones Ramón')
+
+        # ── Hoja 1: Productos ──────────────────────────────────
+        HEADERS_PROD = [
             'Código', 'Nombre', 'Categoría', 'Proveedor',
-            'Precio Compra Bs', 'Precio Venta Bs',
-            'Stock Actual', 'Stock Mínimo', 'Estado',
+            'Precio Compra Bs.', 'Precio Venta Bs.', 'Margen %',
+            'Stock Actual', 'Stock Mínimo', 'Cobertura (días)', 'Estado',
         ]
-        filas = [
-            [
+        COL_WIDTHS_PROD = [12, 30, 18, 22, 17, 17, 12, 13, 13, 16, 10]
+        ws1 = exp.crear_hoja(
+            'Productos', headers=HEADERS_PROD, col_widths=COL_WIDTHS_PROD,
+            subtitulo=filtro_label,
+        )
+        fila = 5
+        for p in qs:
+            precio_c = float(p.precio_compra) if p.precio_compra else 0
+            precio_v = float(p.precio_venta)  if p.precio_venta  else 0
+            margen   = round(((precio_v - precio_c) / precio_v * 100), 1) if precio_v else 0
+            estado_stock = 'Bajo mínimo' if p.stock_bajo else 'Normal'
+            exp.escribir_fila_datos(ws1, fila, [
                 p.codigo or '',
                 p.nombre,
                 p.categoria.nombre if p.categoria else '',
                 p.proveedor.nombre if p.proveedor else '',
-                p.precio_compra,
-                p.precio_venta,
+                precio_c,
+                precio_v,
+                margen,
                 p.stock_actual,
                 p.stock_minimo,
-                'Activo' if p.activo else 'Inactivo',
-            ]
-            for p in qs
-        ]
-        return exportar_excel('Productos', headers, filas, 'productos.xlsx')
+                p.dias_cobertura_efectivo,
+                estado_stock,
+            ], formato_moneda=[4, 5],
+               color_condicional={10: ('Bajo mínimo', COLOR_NEGATIVO, COLOR_POSITIVO)})
+            fila += 1
+
+        # Totales hoja 1
+        from django.db.models import Sum as DSum
+        agg = qs.aggregate(s_act=DSum('stock_actual'), s_min=DSum('stock_minimo'))
+        exp.escribir_fila_totales(ws1, fila, [
+            f'TOTAL — {qs.count()} producto(s)',
+            '', '', '', '', '', '',
+            float(agg['s_act'] or 0), float(agg['s_min'] or 0), '', '',
+        ], label_col=0)
+
+        # ── Hoja 2: Productos bajo stock mínimo ───────────────
+        bajos = Producto.objects.filter(activo=True, stock_actual__lte=F('stock_minimo')).select_related('categoria', 'proveedor').order_by('stock_actual')
+        if bajos.exists():
+            HEADERS_BAJOS = ['Código', 'Nombre', 'Categoría', 'Proveedor',
+                             'Stock Actual', 'Stock Mínimo', 'Déficit', 'Pedido Sugerido']
+            ws2 = exp.crear_hoja('Críticos (Stock Bajo)', headers=HEADERS_BAJOS,
+                                  col_widths=[12, 30, 18, 22, 13, 13, 10, 16],
+                                  subtitulo=f'{bajos.count()} producto(s) por debajo del mínimo')
+            fila2 = 5
+            for p in bajos:
+                deficit = p.stock_minimo - p.stock_actual
+                exp.escribir_fila_datos(ws2, fila2, [
+                    p.codigo or '', p.nombre,
+                    p.categoria.nombre if p.categoria else '',
+                    p.proveedor.nombre if p.proveedor else '',
+                    p.stock_actual, p.stock_minimo, deficit,
+                    p.cantidad_sugerida_pedido,
+                ], color_condicional={6: (deficit, COLOR_NEGATIVO, COLOR_NEUTRO)})
+                fila2 += 1
+
+        # ── Hoja 3: Historial de precios ──────────────────────
+        from inventario.models import HistorialPrecio
+        hist_qs = HistorialPrecio.objects.select_related('producto', 'cambiado_por').order_by('-fecha')[:500]
+        if hist_qs.exists():
+            HEADERS_HIST = ['Fecha', 'Producto', 'Tipo', 'Precio Anterior', 'Precio Nuevo', 'Variación', 'Usuario']
+            ws3 = exp.crear_hoja('Historial de Precios', headers=HEADERS_HIST,
+                                  col_widths=[16, 30, 14, 16, 16, 14, 22],
+                                  subtitulo='Últimos 500 cambios de precio')
+            fila3 = 5
+            for h in hist_qs:
+                ant = float(h.precio_anterior)
+                nvo = float(h.precio_nuevo)
+                variacion = round(((nvo - ant) / ant * 100), 1) if ant else 0
+                exp.escribir_fila_datos(ws3, fila3, [
+                    h.fecha.strftime('%d/%m/%Y %H:%M'),
+                    h.producto.nombre,
+                    h.get_tipo_display(),
+                    ant, nvo,
+                    f'{variacion:+.1f}%',
+                    h.cambiado_por.get_nombre_completo() if h.cambiado_por else 'Sistema',
+                ], formato_moneda=[3, 4])
+                fila3 += 1
+
+        exp.guardar_en_response(response)
+        return response
 
     categorias = Categoria.objects.all()
 
@@ -141,6 +225,10 @@ def crear_producto(request):
                     cantidad=producto.stock_actual,
                     motivo='Stock inicial al crear el producto',
                     usuario=request.user,
+                    stock_anterior=0,
+                    stock_resultante=producto.stock_actual,
+                    referencia='INICIAL',
+                    costo_unitario=producto.precio_compra,
                 )
             AuditoriaAccion.registrar(
                 usuario=request.user, accion='crear_producto',
@@ -162,27 +250,15 @@ def crear_producto(request):
 @solo_admin
 def editar_producto(request, pk):
     producto = get_object_or_404(Producto, pk=pk)
-    stock_anterior = producto.stock_actual
 
     if request.method == 'POST':
         form = ProductoForm(request.POST, instance=producto)
         if form.is_valid():
-            producto = form.save()
-            # Registrar ajuste si cambió el stock manualmente
-            diferencia = producto.stock_actual - stock_anterior
-            if diferencia != 0:
-                MovimientoInventario.objects.create(
-                    producto=producto,
-                    tipo='ajuste',
-                    cantidad=abs(diferencia),
-                    motivo=f'Ajuste manual desde edición ({"+" if diferencia > 0 else ""}{diferencia})',
-                    usuario=request.user,
-                )
-                AuditoriaAccion.registrar(
-                    usuario=request.user, accion='ajuste_stock',
-                    descripcion=f'Ajuste de stock en {producto.nombre}: {stock_anterior} → {producto.stock_actual} (Δ{diferencia:+d})',
-                    request=request, objeto_tipo='Producto', objeto_id=producto.pk,
-                )
+            # commit=False para poder pasar usuario a save() y registrar historial de precios.
+            # El STOCK no se modifica aquí (campo bloqueado): toda corrección de stock
+            # debe pasar por un Ajuste de inventario (motivo + aprobación + kardex).
+            producto = form.save(commit=False)
+            producto.save(usuario=request.user)
             AuditoriaAccion.registrar(
                 usuario=request.user, accion='editar_producto',
                 descripcion=f'Producto editado: {producto.nombre} (código: {producto.codigo})',
@@ -206,13 +282,28 @@ def desactivar_producto(request, pk):
     producto = get_object_or_404(Producto, pk=pk, activo=True)
 
     if request.method == 'POST':
+        confirmar_stock = request.POST.get('confirmar_stock', '')
+        # Si tiene stock y no confirmó explícitamente, no se desactiva
+        if producto.stock_actual > 0 and confirmar_stock != 'si':
+            messages.warning(
+                request,
+                f'El producto "{producto.nombre}" tiene {producto.stock_actual} unidades en inventario. '
+                'Confirme que desea desactivarlo marcando la casilla de verificación.'
+            )
+            return render(request, 'inventario/confirmar_desactivar.html', {
+                'producto': producto,
+                'con_stock': True,
+            })
         producto.activo = False
         producto.save(update_fields=['activo'])
         messages.warning(request, f'Producto "{producto.nombre}" desactivado.')
         return redirect('inventario:lista_productos')
 
     # GET → mostrar confirmación antes de ejecutar
-    return render(request, 'inventario/confirmar_desactivar.html', {'producto': producto})
+    return render(request, 'inventario/confirmar_desactivar.html', {
+        'producto': producto,
+        'con_stock': producto.stock_actual > 0,
+    })
 
 
 # ─────────────────────────────────────────────
@@ -398,6 +489,9 @@ def responder_solicitud(request, pk):
                         cantidad=solicitud.cantidad_solicitada,
                         motivo=f'Solicitud #{solicitud.id} aprobada por {request.user.username}',
                         usuario=request.user,
+                        stock_anterior=producto.stock_actual - solicitud.cantidad_solicitada,
+                        stock_resultante=producto.stock_actual,
+                        referencia=f'SOL-{solicitud.id}',
                     )
                     messages.success(request, f'Solicitud aprobada. Stock de "{producto.nombre}" actualizado.')
                 else:

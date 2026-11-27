@@ -1,0 +1,51 @@
+{% extends 'core/base.html' %}
+{% block titulo %}{% if modo == 'anular' %}Anular orden{% else %}Cerrar con faltante{% endif %} — {{ compra.numero_referencia }}{% endblock %}
+{% block topbar_titulo %}{% if modo == 'anular' %}Anular orden no entregada{% else %}Cerrar orden con faltante{% endif %}{% endblock %}
+
+{% block contenido %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="card border-warning shadow-sm">
+      <div class="card-header text-warning fw-bold">
+        <i class="bi bi-exclamation-triangle me-2"></i>
+        {% if modo == 'anular' %}Anular {{ compra.numero_referencia }}{% else %}Cerrar {{ compra.numero_referencia }} con lo recibido{% endif %}
+      </div>
+      <div class="card-body">
+        {% if modo == 'anular' %}
+          <p>El proveedor <strong>{{ compra.proveedor.nombre }}</strong> no entregó mercancía utilizable de esta orden.
+             Al anularla no se genera ninguna deuda ni se toca el stock.</p>
+        {% else %}
+          <p>Se da por terminada la orden con lo que ya llegó. <strong>Lo que falta no se adeuda</strong>
+             (la cuenta por pagar solo incluye lo aceptado: Bs. {{ compra.total_recibido|floatformat:2 }}) y quedará documentado como faltante.</p>
+        {% endif %}
+
+        <table class="table table-sm align-middle">
+          <thead class="table-light"><tr><th>Producto</th><th class="text-center">Pedido</th><th class="text-center">Recibido</th><th class="text-center">Dañado</th><th class="text-center">Faltante</th></tr></thead>
+          <tbody>
+          {% for d in detalles %}
+            <tr>
+              <td>{{ d.producto.nombre }}</td>
+              <td class="text-center">{{ d.cantidad_pedida }}</td>
+              <td class="text-center">{{ d.cantidad_recibida }}</td>
+              <td class="text-center {% if d.cantidad_danada %}text-danger{% endif %}">{{ d.cantidad_danada }}</td>
+              <td class="text-center fw-bold {% if d.pendiente %}text-danger{% endif %}">{{ d.pendiente }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+
+        <form method="post">
+          {% csrf_token %}
+          <label class="form-label fw-semibold">{{ form.motivo.label }} <span class="text-danger">*</span></label>
+          {{ form.motivo }}
+          {% for e in form.motivo.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+          <div class="d-flex gap-2 mt-3">
+            <button type="submit" class="btn btn-warning">{% if modo == 'anular' %}Anular orden{% else %}Cerrar con faltante{% endif %}</button>
+            <a href="{% url 'compras:detalle_compra' compra.pk %}" class="btn btn-outline-secondary">Volver</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

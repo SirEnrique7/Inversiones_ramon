@@ -374,3 +374,54 @@ python manage.py collectstatic --noinput
 
 sudo systemctl restart inversiones_ramon
 ```
+
+---
+
+## 13. Actualizar a la versión con Ajustes de Inventario y Recepciones parciales
+
+Esta versión agrega: recepción de mercancía en varias entregas (con unidades dañadas), cierre de
+órdenes con faltante, ajustes de inventario con aprobación, kardex por producto, toma de inventario
+físico y dos reportes nuevos (Mermas y Ajustes / Cumplimiento de Proveedores).
+
+**No requiere variables nuevas en `.env` ni librerías nuevas.** Solo migraciones (que conservan todos
+los datos existentes):
+
+```bash
+# 1) RESPALDO (obligatorio)
+sudo -u postgres pg_dump inversiones_ramon > respaldo_antes_ajustes_$(date +%Y%m%d_%H%M).sql
+
+# 2) Reemplazar el código (conservar el .env), activar el entorno virtual y aplicar migraciones
+pip install -r requirements.txt
+python manage.py migrate          # aplica: compras 0005, core 0008, inventario 0006-0007
+python manage.py collectstatic --noinput
+sudo systemctl restart inversiones_ramon
+```
+
+Qué hace la migración con tus datos:
+
+- Las órdenes **ya recibidas** conservan su monto: `total_recibido` se copia de `total`, así que los reportes
+  históricos no cambian.
+- Los movimientos de inventario anteriores quedan intactos (sin saldos). Los nuevos sí registran saldo
+  anterior/resultante.
+- Las órdenes **aprobadas** que estaban pendientes de recibir se pueden recibir con la pantalla nueva
+  (en una o varias entregas).
+
+Cambios de comportamiento a tener presentes:
+
+- El **stock de un producto existente ya no se edita** desde el formulario del producto ni desde el panel
+  `/admin/`: se corrige con un **Ajuste de inventario** (motivo + aprobación + kardex).
+- Una orden puede quedar en estado **"Recibida parcialmente"**; la cuenta por pagar se genera solo por lo
+  aceptado, nunca por lo pedido.
+
+Verificación de integridad (se puede programar en cron, sale con código 1 si algo no cuadra):
+
+```bash
+python manage.py verificar_inventario
+```
+
+Pruebas automáticas (antes de desplegar, en un entorno de pruebas):
+
+```bash
+python manage.py test --settings=inversiones_ramon.settings_test      # sin PostgreSQL (SQLite en memoria)
+python manage.py test                                                  # con tu PostgreSQL (crea una BD temporal)
+```

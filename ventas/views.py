@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Q, Sum
+from django.http import JsonResponse
 from decimal import Decimal
 
 from .models import Venta, DetalleVenta
@@ -47,33 +48,74 @@ def lista_ventas(request):
 
     qs = qs.order_by('-fecha', '-hora')
 
-    # ── Exportar a Excel (respeta filtros activos) ──
-    # Se acepta también 'csv' como alias por compatibilidad con enlaces o
-    # marcadores antiguos, pero siempre se entrega un .xlsx real — ya no
-    # se genera CSV en ningún caso.
-    if request.GET.get('export') in ('excel', 'csv'):
-        from core.excel_utils import exportar_excel
-        headers = [
-            'N° Factura', 'Fecha', 'Hora', 'Cliente', 'Cédula/RIF',
+    # ── Exportar Excel (respeta filtros activos) ────────────────
+    if request.GET.get('export') == 'csv':
+        from core.excel_export import ExcelExporter, nueva_respuesta_excel, COLOR_POSITIVO
+
+        response = nueva_respuesta_excel('ventas.xlsx')
+
+        filtro_parts = []
+        if estado:
+            filtro_parts.append(f'Estado: {estado}')
+        if q:
+            filtro_parts.append(f'Búsqueda: "{q}"')
+        if fecha:
+            filtro_parts.append(f'Fecha: {fecha}')
+        filtro_label = '  |  '.join(filtro_parts) if filtro_parts else f'Total registros: {qs.count()}'
+
+        exp = ExcelExporter('Reporte de Ventas', 'Inversiones Ramón')
+
+        HEADERS = [
+            'N° Factura', 'Fecha', 'Hora', 'Cliente', 'Cédula / RIF',
             'Empleado', 'Método Pago', 'Estado',
-            'Subtotal Bs', 'IVA Bs', 'Total Bs', 'Total USD', 'Tasa BCV',
+            'Subtotal Bs.', 'IVA Bs.', 'Total Bs.', 'Total USD', 'Tasa BCV',
         ]
-        filas = [
-            [
-                v.numero_factura,
-                v.fecha.strftime('%d/%m/%Y'),
+        COL_WIDTHS = [14, 12, 8, 26, 16, 22, 14, 14, 14, 12, 14, 12, 10]
+        ws = exp.crear_hoja(
+            'Ventas', headers=HEADERS, col_widths=COL_WIDTHS,
+            subtitulo=filtro_label,
+        )
+
+        COL_MONEDA = {8, 9, 10, 11}   # Subtotal, IVA, Total Bs, Total USD
+        # Color condicional: columna Estado (índice 7)
+        COLOR_ESTADO = {
+            7: ('Procesada', COLOR_POSITIVO, '000000'),
+        }
+        fila = 5
+        for v in qs:
+            exp.escribir_fila_datos(ws, fila, [
+                v.numero_factura or '',
+                v.fecha.strftime('%d/%m/%Y') if v.fecha else '',
                 v.hora.strftime('%H:%M') if v.hora else '',
-                v.cliente.get_nombre_completo() if v.cliente else '',
+                v.cliente.get_nombre_completo() if v.cliente else '(Mostrador)',
                 v.cliente.cedula_rif if v.cliente else '',
                 v.empleado.get_nombre_completo() if v.empleado else '',
                 v.get_metodo_pago_display(),
                 v.get_estado_display(),
-                v.subtotal_bs, v.iva_bs, v.total_bs,
-                v.total_usd, v.tasa_bcv_momento,
-            ]
-            for v in qs
-        ]
-        return exportar_excel('Ventas', headers, filas, 'ventas.xlsx')
+                float(v.subtotal_bs) if v.subtotal_bs else 0.0,
+                float(v.iva_bs) if v.iva_bs else 0.0,
+                float(v.total_bs) if v.total_bs else 0.0,
+                float(v.total_usd) if v.total_usd else 0.0,
+                float(v.tasa_bcv_momento) if v.tasa_bcv_momento else '',
+            ], formato_moneda=list(COL_MONEDA))
+            fila += 1
+
+        # Fila de totales
+        totales_exp = qs.aggregate(
+            sub=Sum('subtotal_bs'), iva=Sum('iva_bs'),
+            tbs=Sum('total_bs'), tusd=Sum('total_usd'),
+        )
+        exp.escribir_fila_totales(ws, fila, [
+            f'TOTAL — {qs.count()} venta(s)', '', '', '', '', '', '', '',
+            float(totales_exp['sub'] or 0),
+            float(totales_exp['iva'] or 0),
+            float(totales_exp['tbs'] or 0),
+            float(totales_exp['tusd'] or 0),
+            '',
+        ], label_col=0)
+
+        exp.guardar_en_response(response)
+        return response
 
     # ── Totales del día (solo admin) ──
     totales = {}
@@ -160,6 +202,10 @@ def crear_venta(request):
                             cantidad=detalle.cantidad,
                             motivo=f'Venta {venta.numero_factura}',
                             usuario=request.user,
+                            stock_anterior=prod.stock_actual + detalle.cantidad,
+                            stock_resultante=prod.stock_actual,
+                            referencia=venta.numero_factura or '',
+                            costo_unitario=prod.precio_compra,
                         )
 
                     # Si es crédito → generar CuentaPorCobrar
@@ -274,12 +320,16 @@ def cancelar_venta(request, pk):
                     cantidad=detalle.cantidad,
                     motivo=f'Cancelación venta {venta.numero_factura}',
                     usuario=request.user,
+                    stock_anterior=prod.stock_actual - detalle.cantidad,
+                    stock_resultante=prod.stock_actual,
+                    referencia=venta.numero_factura or '',
+                    costo_unitario=prod.precio_compra,
                 )
 
             # Cancelar cuenta por cobrar si existe
             cuenta = getattr(venta, 'cuenta_por_cobrar', None)
             if cuenta and cuenta.estado != 'saldada':
-                cuenta.saldo_restante = Decimal('0.00')
+                cuenta.saldo_restante = 0
                 cuenta.estado = 'saldada'
                 cuenta.save(update_fields=['saldo_restante', 'estado'])
 
@@ -303,7 +353,7 @@ def cancelar_venta(request, pk):
 
 @login_requerido
 def api_stock_producto(request):
-    from django.http import JsonResponse
+    # ── API: stock disponible de un producto ────────────────────
     pid = request.GET.get('producto', '').strip()
 
     # En PostgreSQL un pk no numérico lanza ValueError antes de llegar a DoesNotExist.

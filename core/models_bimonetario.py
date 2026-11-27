@@ -91,6 +91,38 @@ class CuentaPorPagar(MontoMixin):
                 self.estado = 'abonada'
             self.save(update_fields=['saldo_restante', 'estado', 'fecha_saldada'])
 
+    def agregar_cargo(self, monto_bs, tasa):
+        """
+        Suma una nueva entrega a una cuenta ya existente (recepciones parciales).
+
+        Regla bimonetaria: cada tramo conserva SU propia tasa. El equivalente en USD
+        de la cuenta es la suma de los USD de cada tramo, y la tasa guardada pasa
+        a ser la tasa efectiva ponderada (monto_bs / monto_usd).
+        Si algún tramo no tiene tasa, el USD de la cuenta queda desconocido (None)
+        antes que mostrar una cifra incorrecta.
+        """
+        monto_bs = Decimal(str(monto_bs))
+        if monto_bs <= 0:
+            raise ValueError('El cargo debe ser mayor a cero.')
+        tasa_ok = tasa is not None and Decimal(str(tasa)) > 0
+        if tasa_ok and self.monto_usd is not None:
+            self.monto_usd = (self.monto_usd + (monto_bs / Decimal(str(tasa)))).quantize(Decimal('0.01'))
+        else:
+            self.monto_usd = None
+        self.monto_bs = self.monto_bs + monto_bs
+        if self.monto_usd and self.monto_usd > 0:
+            self.tasa_bcv_momento = (self.monto_bs / self.monto_usd).quantize(Decimal('0.01'))
+        else:
+            self.tasa_bcv_momento = None
+        self.saldo_restante = self.saldo_restante + monto_bs
+        # Si ya estaba saldada, vuelve a quedar con deuda
+        if self.estado == 'saldada':
+            self.estado = 'abonada'
+            self.fecha_saldada = None
+            self.compra.pagado = False
+            self.compra.save(update_fields=['pagado'])
+        self.save()
+
     @property
     def vencida(self):
         from datetime import date

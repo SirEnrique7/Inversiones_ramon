@@ -3,7 +3,7 @@
 # Consumido por las vistas de reportes
 # ══════════════════════════════════════════════════════════════
 
-from django.db.models import Sum, Count, Q
+from django.db.models import Sum, Count, Q, F
 from django.utils import timezone
 from datetime import date, timedelta
 from decimal import Decimal
@@ -207,14 +207,13 @@ def reporte_ventas(fecha_inicio, fecha_fin, q=None):
         cantidad  = Count('id'),
     )
 
-    # Ventas por día
-    from django.db.models.functions import TruncDate
+    # Ventas por día — CORRECCIÓN: 'fecha' es DateField (no DateTimeField),
+    # TruncDate no aplica y falla con USE_TZ=True en algunos backends.
     por_dia = list(
         ventas
-        .annotate(dia=TruncDate('fecha'))
-        .values('dia')
+        .values('fecha')
         .annotate(total=Sum('total_bs'), cantidad=Count('id'))
-        .order_by('dia')
+        .order_by('fecha')
     )
 
     # Top productos — FIX: filtra por venta__in=ventas para respetar el filtro q
@@ -258,27 +257,30 @@ def reporte_compras(fecha_inicio, fecha_fin, proveedor_id=None):
     compras = Compra.objects.filter(
         fecha_creacion__date__gte=fecha_inicio,
         fecha_creacion__date__lte=fecha_fin,
-        estado='recibida'
+        # 'parcial' también cuenta: ya ingresó mercancía y ya hay deuda por lo recibido
+        estado__in=['recibida', 'parcial']
     ).select_related('proveedor')
 
     if proveedor_id:
         compras = compras.filter(proveedor_id=proveedor_id)
 
+    # Se suma lo REALMENTE RECIBIDO (total_recibido), no lo pedido: si de 20
+    # unidades llegaron 10, solo esas 10 son gasto real.
     totales = compras.aggregate(
-        total_bs = Sum('total'),
+        total_bs = Sum('total_recibido'),
         cantidad = Count('id'),
     )
 
     por_proveedor = list(
         compras
         .values('proveedor__nombre')
-        .annotate(total=Sum('total'), cantidad=Count('id'))
+        .annotate(total=Sum('total_recibido'), cantidad=Count('id'))
         .order_by('-total')
     )
 
     pendientes_pago = (
         compras.filter(modalidad_pago='credito', pagado=False)
-        .aggregate(deuda=Sum('total'))['deuda']
+        .aggregate(deuda=Sum('total_recibido'))['deuda']
         or Decimal('0')
     )
 
@@ -345,7 +347,7 @@ def reporte_inventario():
     for p in bajo_stock_prods:
         vendido         = ventas_map.get(p.id, 0)
         promedio_diario = vendido / 7
-        necesario       = (promedio_diario * p.dias_cobertura) - p.stock_actual
+        necesario       = (promedio_diario * p.dias_cobertura_efectivo) - p.stock_actual
         bajo_stock.append({
             'producto':         p,
             'cantidad_sugerida': max(int(necesario), p.stock_minimo),
@@ -366,3 +368,282 @@ def reporte_inventario():
         'por_categoria':   por_categoria,
         'total_productos': productos.count(),
     }
+
+
+# ══════════════════════════════════════════════
+# REPORTE DE MARGEN DE GANANCIA
+# ══════════════════════════════════════════════
+
+def reporte_margen(inicio, fin):
+    """
+    Calcula el margen de ganancia por producto para el período dado.
+
+    Para cada producto vendido en el rango:
+      - Ingresos:  SUM(DetalleVenta.precio_unitario × cantidad)  — precio real al que se vendió
+      - Costos:    SUM(DetalleCompra.precio_unitario × cant_recibida) más reciente antes del período
+                   Si no hay compra registrada, usa precio_compra del modelo Producto como fallback.
+      - Margen Bs: ingresos - (costo_unitario × unidades_vendidas)
+      - Margen %:  (margen_bs / ingresos) × 100
+
+    Retorna un dict con:
+      - productos:         lista de dicts por producto ordenados por margen % desc
+      - totales:           dict con ingresos_total, costo_total, margen_total, margen_pct_total
+      - inicio / fin:      fechas del rango
+      - sin_costo:         lista de productos sin precio de compra registrado (alerta)
+    """
+    from ventas.models import DetalleVenta
+    from compras.models import DetalleCompra
+    from inventario.models import Producto
+    from django.db.models import Sum, F, ExpressionWrapper, DecimalField
+    from decimal import Decimal, ROUND_HALF_UP
+
+    # ── 1. Ventas del período, agrupadas por producto ──────────────────────
+    ventas_qs = (
+        DetalleVenta.objects
+        .filter(
+            venta__fecha__range=[inicio, fin],
+            venta__estado__in=['procesada', 'a_credito', 'pagada'],
+        )
+        .values('producto_id', 'producto__nombre', 'producto__codigo')
+        .annotate(
+            unidades_vendidas = Sum('cantidad'),
+            ingresos_bs       = Sum(
+                ExpressionWrapper(
+                    F('precio_unitario') * F('cantidad'),
+                    output_field=DecimalField(max_digits=16, decimal_places=2)
+                )
+            ),
+        )
+        .order_by('-ingresos_bs')
+    )
+
+    # ── 2. Obtener costo_unitario para cada producto ────────────────────────
+    # Usamos la última compra recibida con precio registrado.
+    # Si no existe, hacemos fallback al precio_compra del modelo Producto.
+    producto_ids = [r['producto_id'] for r in ventas_qs]
+
+    # Última compra recibida por producto (precio al que se pagó)
+    ultimo_costo_qs = (
+        DetalleCompra.objects
+        .filter(
+            producto_id__in=producto_ids,
+            compra__estado__in=['recibida', 'parcial'],
+            cantidad_recibida__gt=0,
+            compra__fecha_recepcion__date__lte=fin,
+        )
+        .values('producto_id')
+        .annotate(ultimo_precio=Sum('precio_unitario'))  # usamos la última fila
+    )
+    # Construimos un dict producto_id → precio_compra de la BD de compras
+    # (reemplazamos con el precio más reciente via subquery manual)
+    from django.db.models import Max
+    subq = (
+        DetalleCompra.objects
+        .filter(
+            producto_id__in=producto_ids,
+            compra__estado__in=['recibida', 'parcial'],
+            cantidad_recibida__gt=0,
+            compra__fecha_recepcion__date__lte=fin,
+        )
+        .values('producto_id')
+        .annotate(max_id=Max('id'))
+    )
+    max_ids = {r['producto_id']: r['max_id'] for r in subq}
+    costos_dc = {}
+    if max_ids:
+        for dc in DetalleCompra.objects.filter(pk__in=max_ids.values()):
+            costos_dc[dc.producto_id] = dc.precio_unitario
+
+    # Precios de compra del modelo Producto como fallback
+    fallback_precios = {
+        p.pk: p.precio_compra
+        for p in Producto.objects.filter(pk__in=producto_ids)
+    }
+
+    # ── 3. Construir lista de resultados ────────────────────────────────────
+    filas      = []
+    sin_costo  = []
+    tot_ingr   = Decimal('0.00')
+    tot_costo  = Decimal('0.00')
+    tot_margen = Decimal('0.00')
+
+    for row in ventas_qs:
+        pid           = row['producto_id']
+        unidades      = row['unidades_vendidas'] or 0
+        ingresos      = (row['ingresos_bs'] or Decimal('0.00')).quantize(Decimal('0.01'))
+        costo_unit    = costos_dc.get(pid) or fallback_precios.get(pid) or Decimal('0.00')
+        costo_total_p = (costo_unit * unidades).quantize(Decimal('0.01'))
+        margen_bs     = (ingresos - costo_total_p).quantize(Decimal('0.01'))
+
+        if ingresos > 0:
+            margen_pct = (margen_bs / ingresos * 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        else:
+            margen_pct = Decimal('0.00')
+
+        if costo_unit == Decimal('0.00'):
+            sin_costo.append(row['producto__nombre'])
+
+        filas.append({
+            'codigo':        row['producto__codigo'] or '—',
+            'nombre':        row['producto__nombre'],
+            'unidades':      unidades,
+            'ingresos_bs':   ingresos,
+            'costo_unit':    costo_unit,
+            'costo_total':   costo_total_p,
+            'margen_bs':     margen_bs,
+            'margen_pct':    margen_pct,
+            'fuente_costo':  'compra' if pid in costos_dc else 'catalogo',
+        })
+
+        tot_ingr   += ingresos
+        tot_costo  += costo_total_p
+        tot_margen += margen_bs
+
+    # Ordenar por margen % descendente
+    filas.sort(key=lambda x: x['margen_pct'], reverse=True)
+
+    tot_margen_pct = (
+        (tot_margen / tot_ingr * 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if tot_ingr > 0 else Decimal('0.00')
+    )
+
+    return {
+        'productos':   filas,
+        'totales': {
+            'ingresos':   tot_ingr,
+            'costo':      tot_costo,
+            'margen_bs':  tot_margen,
+            'margen_pct': tot_margen_pct,
+        },
+        'inicio':    inicio,
+        'fin':       fin,
+        'sin_costo': sin_costo,
+    }
+
+
+# ══════════════════════════════════════════════
+# MERMAS Y AJUSTES DE INVENTARIO
+# ══════════════════════════════════════════════
+
+def reporte_ajustes(inicio, fin):
+    """
+    Pérdidas y correcciones de inventario del período (solo ajustes APROBADOS),
+    valorizadas al costo, más la mercancía dañada al recibir (reclamable).
+    """
+    from django.db.models import DecimalField, ExpressionWrapper
+    from inventario.models import AjusteInventario
+    from compras.models import DetalleRecepcion, Compra
+
+    valor = ExpressionWrapper(F('cantidad') * F('costo_unitario'),
+                              output_field=DecimalField(max_digits=16, decimal_places=2))
+    cero = Decimal('0.00')
+
+    qs = AjusteInventario.objects.filter(
+        estado='aprobado', fecha_resolucion__date__range=[inicio, fin])
+
+    por_motivo = []
+    for fila in (qs.values('motivo', 'sentido')
+                   .annotate(n=Count('id'), unidades=Sum('cantidad'), valor=Sum(valor))
+                   .order_by('-valor')):
+        por_motivo.append({
+            'motivo': AjusteInventario.MOTIVOS[fila['motivo']][0],
+            'sentido': fila['sentido'], 'n': fila['n'],
+            'unidades': fila['unidades'], 'valor': fila['valor'] or cero,
+        })
+
+    top_productos = list(
+        qs.filter(sentido='salida')
+          .values('producto__nombre', 'producto__codigo')
+          .annotate(unidades=Sum('cantidad'), valor=Sum(valor))
+          .order_by('-valor')[:10]
+    )
+
+    perdidas = qs.filter(sentido='salida').aggregate(v=Sum(valor), u=Sum('cantidad'))
+    sobrantes = qs.filter(sentido='entrada').aggregate(v=Sum(valor), u=Sum('cantidad'))
+
+    danado_recepcion = list(
+        DetalleRecepcion.objects.filter(
+            cantidad_danada__gt=0,
+            recepcion__fecha_recepcion__date__range=[inicio, fin])
+        .values('recepcion__compra__proveedor__nombre')
+        .annotate(unidades=Sum('cantidad_danada'),
+                  valor=Sum(ExpressionWrapper(
+                      F('cantidad_danada') * F('detalle_compra__precio_unitario'),
+                      output_field=DecimalField(max_digits=16, decimal_places=2))))
+        .order_by('-valor')
+    )
+
+    faltantes = Compra.objects.filter(
+        cerrada_con_faltante=True, fecha_cierre__date__range=[inicio, fin]).count()
+
+    return {
+        'inicio': inicio, 'fin': fin,
+        'por_motivo': por_motivo, 'top_productos': top_productos,
+        'totales': {
+            'perdidas_valor': perdidas['v'] or cero, 'perdidas_unidades': perdidas['u'] or 0,
+            'sobrantes_valor': sobrantes['v'] or cero, 'sobrantes_unidades': sobrantes['u'] or 0,
+            'neto': (sobrantes['v'] or cero) - (perdidas['v'] or cero),
+            'n_ajustes': qs.count(),
+            'pendientes': AjusteInventario.objects.filter(estado='pendiente').count(),
+        },
+        'danado_recepcion': danado_recepcion,
+        'danado_total': sum((x['valor'] or cero for x in danado_recepcion), cero),
+        'ordenes_con_faltante': faltantes,
+    }
+
+
+# ══════════════════════════════════════════════
+# CUMPLIMIENTO DE PROVEEDORES
+# ══════════════════════════════════════════════
+
+def reporte_proveedores(inicio, fin):
+    """
+    Por proveedor: qué porcentaje de lo pedido realmente entregó, cuánto llegó
+    dañado y cuánto sigue pendiente. Mide el cumplimiento de cada proveedor.
+    """
+    from django.db.models import DecimalField, ExpressionWrapper
+    from compras.models import DetalleCompra, Compra
+
+    cero = Decimal('0.00')
+    filas = (
+        DetalleCompra.objects.filter(
+            compra__estado__in=['parcial', 'recibida'],
+            compra__fecha_creacion__date__range=[inicio, fin])
+        .values('compra__proveedor__nombre')
+        .annotate(
+            ordenes=Count('compra', distinct=True),
+            pedidas=Sum('cantidad_pedida'),
+            recibidas=Sum('cantidad_recibida'),
+            danadas=Sum('cantidad_danada'),
+            valor_danado=Sum(ExpressionWrapper(
+                F('cantidad_danada') * F('precio_unitario'),
+                output_field=DecimalField(max_digits=16, decimal_places=2))),
+        )
+        .order_by('compra__proveedor__nombre')
+    )
+    abiertas = dict(
+        Compra.objects.filter(estado='parcial', fecha_creacion__date__range=[inicio, fin])
+        .values_list('proveedor__nombre').annotate(n=Count('id'))
+    )
+    cerradas = dict(
+        Compra.objects.filter(cerrada_con_faltante=True, fecha_creacion__date__range=[inicio, fin])
+        .values_list('proveedor__nombre').annotate(n=Count('id'))
+    )
+
+    resultado = []
+    for f in filas:
+        nombre = f['compra__proveedor__nombre']
+        pedidas, recibidas, danadas = f['pedidas'] or 0, f['recibidas'] or 0, f['danadas'] or 0
+        cumplimiento = round(recibidas * 100 / pedidas, 1) if pedidas else 0
+        llegado = recibidas + danadas
+        pct_danado = round(danadas * 100 / llegado, 1) if llegado else 0
+        resultado.append({
+            'proveedor': nombre, 'ordenes': f['ordenes'],
+            'pedidas': pedidas, 'recibidas': recibidas, 'danadas': danadas,
+            'pendientes': max(pedidas - recibidas, 0),
+            'cumplimiento': cumplimiento, 'pct_danado': pct_danado,
+            'valor_danado': f['valor_danado'] or cero,
+            'abiertas': abiertas.get(nombre, 0), 'con_faltante': cerradas.get(nombre, 0),
+        })
+    resultado.sort(key=lambda x: x['cumplimiento'])        # el menos cumplidor primero
+    return {'inicio': inicio, 'fin': fin, 'proveedores': resultado}

@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from .engine import (
     calcular_tendencias, panel_abastecimiento,
     reporte_ventas, reporte_compras, reporte_inventario,
+    reporte_margen, reporte_ajustes, reporte_proveedores,
 )
 from core.decorators_core import solo_admin
 from core.models import TasaCambio
@@ -68,9 +69,20 @@ def tendencias(request):
 @solo_admin
 def abastecimiento(request):
     from inventario.models import Proveedor
-    proveedor_id = request.GET.get('proveedor', '')
+    proveedor_id = request.GET.get('proveedor', '').strip()
     proveedores  = Proveedor.objects.all().order_by('nombre')
-    criticos     = panel_abastecimiento(proveedor_id or None)
+
+    # CORRECCIÓN: Validar que proveedor_id sea numérico antes de pasarlo al engine
+    # para evitar ValueError "Field 'id' expected a number but got 'abc'".
+    if proveedor_id and not proveedor_id.isdigit():
+        proveedor_id = ''
+
+    try:
+        criticos = panel_abastecimiento(proveedor_id or None)
+    except Exception:
+        logger.exception('Error generando panel de abastecimiento')
+        criticos = []
+        messages.warning(request, 'Ocurrió un error al cargar el panel de abastecimiento.')
 
     return render(request, 'reportes/abastecimiento.html', {
         'criticos':     criticos,
@@ -127,7 +139,9 @@ def rep_ventas(request):
 def rep_compras(request):
     from inventario.models import Proveedor
     inicio, fin  = _rango_fechas(request)
-    proveedor_id = request.GET.get('proveedor', '') or None
+    proveedor_id_raw = request.GET.get('proveedor', '').strip()
+    # CORRECCIÓN: Validar que proveedor_id sea numérico antes de pasarlo al engine
+    proveedor_id = proveedor_id_raw if proveedor_id_raw.isdigit() else None
 
     datos = {
         'totales':          {'total_bs': None, 'cantidad': 0},
@@ -135,8 +149,7 @@ def rep_compras(request):
         'pendientes_pago':  0,
         'fecha_inicio':     inicio,
         'fecha_fin':        fin,
-        'proveedor_id':     proveedor_id or '',
-    }
+        'proveedor_id':     proveedor_id or '',    }
 
     try:
         datos = reporte_compras(inicio, fin, proveedor_id=proveedor_id)
@@ -221,3 +234,58 @@ def rep_financiero(request):
             'resumen_pagar':  {'total_bs': None, 'total_usd': None, 'cantidad': 0, 'vencidas': 0},
             'tasa':           None,
         })
+
+
+# ─────────────────────────────────────────────
+# REPORTE DE MARGEN DE GANANCIA
+# ─────────────────────────────────────────────
+
+@solo_admin
+def rep_margen(request):
+    inicio, fin = _rango_fechas(request)
+
+    datos = None
+    try:
+        datos = reporte_margen(inicio, fin)
+    except Exception:
+        logger.exception('Error generando reporte de margen [%s – %s]', inicio, fin)
+        messages.error(request, 'Ocurrió un error al generar el reporte de margen.')
+
+    params = request.GET.copy()
+    params.pop('page', None)
+    filter_params = params.urlencode()
+
+    return render(request, 'reportes/margen.html', {
+        'datos':         datos,
+        'inicio':        inicio,
+        'fin':           fin,
+        'filter_params': filter_params,
+    })
+
+
+# ─────────────────────────────────────────────
+# MERMAS / AJUSTES Y CUMPLIMIENTO DE PROVEEDORES
+# ─────────────────────────────────────────────
+
+@solo_admin
+def rep_ajustes(request):
+    inicio, fin = _rango_fechas(request)
+    datos = None
+    try:
+        datos = reporte_ajustes(inicio, fin)
+    except Exception:
+        logger.exception('Error generando reporte de ajustes [%s – %s]', inicio, fin)
+        messages.error(request, 'Ocurrió un error al generar el reporte de mermas y ajustes.')
+    return render(request, 'reportes/ajustes.html', {'datos': datos, 'inicio': inicio, 'fin': fin})
+
+
+@solo_admin
+def rep_proveedores(request):
+    inicio, fin = _rango_fechas(request)
+    datos = None
+    try:
+        datos = reporte_proveedores(inicio, fin)
+    except Exception:
+        logger.exception('Error generando reporte de proveedores [%s – %s]', inicio, fin)
+        messages.error(request, 'Ocurrió un error al generar el reporte de cumplimiento de proveedores.')
+    return render(request, 'reportes/proveedores.html', {'datos': datos, 'inicio': inicio, 'fin': fin})

@@ -8,9 +8,19 @@
     <i class="bi bi-check-lg me-1"></i>Aprobar / Rechazar
   </a>
   {% endif %}
-  {% if compra.estado == 'aprobada' and user.es_admin %}
+  {% if compra.estado == 'aprobada' or compra.estado == 'parcial' %}{% if user.es_admin %}
   <a href="{% url 'compras:recibir_compra' compra.pk %}" class="btn btn-sm btn-primary">
-    <i class="bi bi-box-arrow-in-down me-1"></i>Registrar recepción
+    <i class="bi bi-box-arrow-in-down me-1"></i>{% if compra.estado == 'parcial' %}Registrar nueva entrega{% else %}Registrar recepción{% endif %}
+  </a>
+  {% endif %}{% endif %}
+  {% if compra.estado == 'parcial' and user.es_admin %}
+  <a href="{% url 'compras:cerrar_faltante' compra.pk %}" class="btn btn-sm btn-outline-warning">
+    <i class="bi bi-flag me-1"></i>Cerrar con faltante
+  </a>
+  {% endif %}
+  {% if compra.estado == 'aprobada' and user.es_admin %}
+  <a href="{% url 'compras:anular_compra' compra.pk %}" class="btn btn-sm btn-outline-danger">
+    <i class="bi bi-x-circle me-1"></i>Anular (no entregó)
   </a>
   {% endif %}
   {% if compra.estado == 'pendiente' %}
@@ -39,8 +49,12 @@
             {% elif compra.estado == 'aprobada' %}
               <span class="badge bg-success">Aprobada</span>
               <div class="small text-muted mt-1" style="font-size: 0.75rem;"><i class="bi bi-truck text-success"></i> Mercancía en camino</div>
+            {% elif compra.estado == 'parcial' %}
+              <span class="badge bg-warning text-dark">Recibida parcialmente</span>
+              <div class="small text-danger mt-1" style="font-size: 0.75rem;"><i class="bi bi-hourglass-split"></i> Faltan {{ compra.unidades_pendientes }} unidades</div>
             {% elif compra.estado == 'recibida' %}
               <span class="badge bg-primary">Recibida</span>
+              {% if compra.cerrada_con_faltante %}<span class="badge bg-warning text-dark">Con faltante</span>{% endif %}
             {% elif compra.estado == 'rechazada' %}
               <span class="badge bg-danger">Rechazada</span>
             {% elif compra.estado == 'cancelada' %}
@@ -98,6 +112,13 @@
             <div class="p-2 bg-light rounded small text-secondary">{{ compra.observacion }}</div>
           </div>
           {% endif %}
+          {% if compra.motivo_cierre %}
+          <div class="col-12">
+            <div class="text-muted small mt-1">{% if compra.estado == 'cancelada' %}Motivo de anulación{% else %}Motivo del cierre con faltante{% endif %}
+              {% if compra.cerrada_por %}<span class="text-secondary">— {{ compra.cerrada_por.get_nombre_completo|default:compra.cerrada_por.username }}, {{ compra.fecha_cierre|date:"d/m/Y H:i" }}</span>{% endif %}</div>
+            <div class="p-2 bg-warning-subtle rounded small fw-semibold"><i class="bi bi-flag me-1"></i>{{ compra.motivo_cierre }}</div>
+          </div>
+          {% endif %}
           {% if compra.motivo_rechazo %}
           <div class="col-12">
             <div class="text-muted small mt-1">Motivo de rechazo</div>
@@ -129,13 +150,33 @@
           </div>
           {% if compra.modalidad_pago == 'credito' and not compra.pagado %}
           <div class="col-12 my-1">
-            <div class="alert alert-info py-1 px-2 mb-0 small d-flex align-items-center justify-content-between">
-              <span><i class="bi bi-calendar-event me-1"></i>Vence: <strong>{{ compra.fecha_vencimiento|date:"d/m/Y" }}</strong></span>
-              {% if compra.cuenta_por_pagar %}
-              <a href="{% url 'core:detalle_cuenta_pagar' compra.cuenta_por_pagar.pk %}" class="btn btn-primary py-0 px-2 fw-semibold" style="font-size: 0.75rem;">
-                Ver cuenta
-              </a>
+            <div class="alert alert-info py-2 px-3 mb-0 small">
+              <div class="d-flex align-items-center justify-content-between mb-1">
+                <span><i class="bi bi-calendar-event me-1"></i>Vence: <strong>{{ compra.fecha_vencimiento|date:"d/m/Y" }}</strong></span>
+                {% if compra.cuenta_por_pagar %}
+                <a href="{% url 'core:detalle_cuenta_pagar' compra.cuenta_por_pagar.pk %}" class="btn btn-sm btn-outline-primary py-0 px-2 fw-semibold" style="font-size: 0.75rem;">
+                  <i class="bi bi-eye me-1"></i>Ver cuenta
+                </a>
+                {% endif %}
+              </div>
+              {% if compra.cuenta_por_pagar and compra.cuenta_por_pagar.estado != 'saldada' and user.es_admin %}
+              <div class="d-flex align-items-center justify-content-between border-top pt-2 mt-1">
+                <span class="text-muted">Saldo pendiente: <strong class="text-danger">Bs. {{ compra.cuenta_por_pagar.saldo_restante|floatformat:2 }}</strong></span>
+                <a href="{% url 'core:detalle_cuenta_pagar' compra.cuenta_por_pagar.pk %}?next={{ request.path }}"
+                   class="btn btn-sm btn-danger py-0 px-2 fw-semibold"
+                   style="font-size: 0.75rem;">
+                  <i class="bi bi-cash-coin me-1"></i>Registrar pago
+                </a>
+              </div>
+              {% elif compra.cuenta_por_pagar and compra.cuenta_por_pagar.estado == 'saldada' %}
+              <div class="text-success small mt-1"><i class="bi bi-check-circle-fill me-1"></i>Cuenta saldada</div>
               {% endif %}
+            </div>
+          </div>
+          {% elif compra.modalidad_pago == 'credito' and compra.pagado %}
+          <div class="col-12 my-1">
+            <div class="alert alert-success py-1 px-2 mb-0 small">
+              <i class="bi bi-check-circle-fill me-1"></i><strong>Pagado al contado.</strong>
             </div>
           </div>
           {% endif %}
@@ -160,6 +201,8 @@
                 <th>Producto</th>
                 <th class="text-center" style="width: 100px;">Pedido</th>
                 <th class="text-center" style="width: 100px;">Recibido</th>
+                <th class="text-center" style="width: 90px;">Dañado</th>
+                <th class="text-center" style="width: 100px;">Pendiente</th>
                 {% if user.es_admin %}
                 <th class="text-end" style="width: 130px;">Precio unit.</th>
                 <th class="text-end" style="width: 130px;">Subtotal</th>
@@ -176,7 +219,7 @@
                 </td>
                 <td class="text-center fw-bold text-secondary">{{ d.cantidad_pedida }}</td>
                 <td class="text-center">
-                  {% if compra.estado == 'recibida' %}
+                  {% if compra.estado == 'recibida' or compra.estado == 'parcial' or d.cantidad_recibida or d.cantidad_danada %}
                     {% if d.entrega_incompleta %}
                     <span class="text-danger fw-bold fs-6">{{ d.cantidad_recibida }}</span>
                     {% else %}
@@ -185,6 +228,14 @@
                   {% else %}
                     <span class="text-muted">—</span>
                   {% endif %}
+                </td>
+                <td class="text-center">
+                  {% if d.cantidad_danada %}<span class="badge bg-danger-subtle text-danger border border-danger-subtle">{{ d.cantidad_danada }}</span>{% else %}<span class="text-muted">—</span>{% endif %}
+                </td>
+                <td class="text-center">
+                  {% if compra.estado == 'cancelada' or compra.estado == 'rechazada' or compra.estado == 'pendiente' %}<span class="text-muted">—</span>
+                  {% elif d.pendiente %}<span class="fw-bold text-danger">{{ d.pendiente }}</span>
+                  {% else %}<span class="text-success"><i class="bi bi-check-lg"></i></span>{% endif %}
                 </td>
                 {% if user.es_admin %}
                 <td class="text-end text-secondary">Bs. {{ d.precio_unitario|floatformat:2 }}</td>
@@ -195,6 +246,12 @@
                     <span class="badge bg-light text-secondary border">Esperando</span>
                   {% elif compra.estado == 'aprobada' %}
                     <span class="badge bg-info text-dark"><i class="bi bi-truck me-1"></i>En camino</span>
+                  {% elif compra.estado == 'parcial' %}
+                    {% if d.pendiente %}
+                    <span class="badge bg-warning text-dark">Faltan {{ d.pendiente }}</span>
+                    {% else %}
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">Completo</span>
+                    {% endif %}
                   {% elif compra.estado == 'recibida' %}
                     {% if d.entrega_incompleta %}
                     <span class="badge bg-warning text-dark">Faltaron {{ d.diferencia }}</span>
@@ -212,16 +269,56 @@
             {% if user.es_admin %}
             <tfoot class="table-light fw-bold border-top-2">
               <tr>
-                <td colspan="4" class="text-end text-dark fs-6">Total estimado de la orden:</td>
+                <td colspan="6" class="text-end text-dark fs-6">Total estimado de la orden:</td>
                 <td class="text-end text-primary fs-5">Bs. {{ compra.total|floatformat:2 }}</td>
                 <td></td>
               </tr>
+              {% if compra.estado == 'parcial' or compra.estado == 'recibida' %}
+              <tr>
+                <td colspan="6" class="text-end text-dark fs-6">Total realmente recibido (lo adeudado):</td>
+                <td class="text-end text-success fs-5">Bs. {{ compra.total_recibido|floatformat:2 }}</td>
+                <td></td>
+              </tr>
+              {% endif %}
             </tfoot>
             {% endif %}
           </table>
         </div>
       </div>
     </div>
+
+    {% if recepciones %}
+    <div class="card mt-3 shadow-sm">
+      <div class="card-header fw-bold bg-light"><i class="bi bi-boxes me-2"></i>Historial de entregas del proveedor</div>
+      <div class="card-body">
+        {% for r in recepciones %}
+        <div class="border rounded p-2 mb-2">
+          <div class="d-flex justify-content-between flex-wrap small">
+            <strong><code>{{ r.codigo }}</code> — {{ r.fecha_recepcion|date:"d/m/Y H:i" }}</strong>
+            <span class="text-muted">Doc.: <code>{{ r.referencia_documento }}</code> · Recibió: {{ r.recibida_por.get_nombre_completo|default:"—" }}
+              {% if user.es_admin %}· Aceptado: <strong>Bs. {{ r.valor_aceptado_bs|floatformat:2 }}</strong>{% endif %}</span>
+          </div>
+          <table class="table table-sm mb-1 mt-1">
+            <tbody>
+            {% for dr in r.detalles.all %}
+              <tr>
+                <td>{{ dr.detalle_compra.producto.nombre }}</td>
+                <td class="text-success text-center" style="width:130px">+{{ dr.cantidad_aceptada }} al stock</td>
+                <td class="text-center" style="width:260px">
+                  {% if dr.cantidad_danada %}<span class="text-danger"><i class="bi bi-exclamation-triangle-fill"></i> {{ dr.cantidad_danada }} dañadas — {{ dr.motivo_dano }}</span>{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          {% if r.observacion %}<div class="small text-muted"><i class="bi bi-chat-left-text me-1"></i>{{ r.observacion }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% elif compra.estado == 'recibida' %}
+    <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Orden recibida antes de que existiera el historial de entregas.</div>
+    {% endif %}
   </div>
 
 </div>

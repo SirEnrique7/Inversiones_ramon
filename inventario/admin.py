@@ -8,6 +8,14 @@ class ProductoAdmin(admin.ModelAdmin):
     list_filter   = ['categoria', 'activo', 'en_tendencia']
     search_fields = ['nombre', 'codigo']
 
+    def get_readonly_fields(self, request, obj=None):
+        # El stock de un producto existente NO se edita a mano ni desde el admin de Django:
+        # solo cambia por compras, ventas o ajustes aprobados (así siempre queda en el kardex).
+        base = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            base.append('stock_actual')
+        return base
+
 @admin.register(Categoria)
 class CategoriaAdmin(admin.ModelAdmin):
     list_display = ['nombre', 'descripcion']
@@ -51,6 +59,9 @@ class SolicitudAdmin(admin.ModelAdmin):
                     cantidad=obj.cantidad_solicitada,
                     motivo=f'Solicitud #{obj.id} aprobada desde el Panel de Administración por {username_admin}',
                     usuario=request.user,
+                    stock_anterior=producto.stock_actual - obj.cantidad_solicitada,
+                    stock_resultante=producto.stock_actual,
+                    referencia=f'SOL-{obj.id}',
                 )
                 
             # Si el administrador la rechaza directamente desde el panel

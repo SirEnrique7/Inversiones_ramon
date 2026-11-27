@@ -127,7 +127,7 @@
           <tbody>
             {% for d in por_dia %}
             <tr>
-              <td>{{ d.dia|date:"d/m/Y" }}</td>
+              <td>{{ d.fecha|date:"d/m/Y" }}</td>
               <td class="text-center">{{ d.cantidad }}</td>
               <td class="text-end">Bs. {{ d.total|floatformat:2 }}</td>
             </tr>

@@ -1,0 +1,173 @@
+{% extends 'core/base.html' %}
+{% block titulo %}Reporte de Margen de Ganancia{% endblock %}
+{% block topbar_titulo %}Margen de Ganancia{% endblock %}
+
+{% block contenido %}
+
+{# ── Filtro de fechas ── #}
+<div class="card mb-4">
+  <div class="card-body py-2">
+    <form method="get" class="d-flex gap-2 align-items-center flex-wrap">
+      <label class="form-label mb-0 fw-semibold small">Período:</label>
+      <input type="date" name="fecha_inicio" value="{{ inicio|date:'Y-m-d' }}"
+             class="form-control form-control-sm" style="width:160px">
+      <span class="text-muted small">al</span>
+      <input type="date" name="fecha_fin" value="{{ fin|date:'Y-m-d' }}"
+             class="form-control form-control-sm" style="width:160px">
+      <button type="submit" class="btn btn-sm btn-primary">Aplicar</button>
+      <a href="{% url 'reportes:margen' %}" class="btn btn-sm btn-link">Limpiar</a>
+    </form>
+  </div>
+</div>
+
+{% if not datos or not datos.productos %}
+<div class="alert alert-info">
+  <i class="bi bi-info-circle me-2"></i>
+  No hay ventas registradas en el período <strong>{{ inicio|date:"d/m/Y" }} — {{ fin|date:"d/m/Y" }}</strong>.
+</div>
+{% else %}
+
+{# ── Advertencia productos sin costo ── #}
+{% if datos.sin_costo %}
+<div class="alert alert-warning d-flex gap-2">
+  <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+  <div>
+    <strong>Productos sin precio de compra:</strong>
+    los siguientes productos no tienen compras registradas y usan el precio de catálogo como estimado;
+    su margen puede ser inexacto:
+    <em>{{ datos.sin_costo|join:", " }}</em>.
+  </div>
+</div>
+{% endif %}
+
+{# ── Stats resumen ── #}
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3">
+    <div class="stat-card">
+      <div class="stat-icon verde"><i class="bi bi-cash-stack"></i></div>
+      <div>
+        <div class="stat-num" style="font-size:1.2rem">Bs. {{ datos.totales.ingresos|floatformat:2 }}</div>
+        <div class="stat-label">Ingresos totales (Bs.)</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="stat-card">
+      <div class="stat-icon rojo"><i class="bi bi-box-arrow-in-down"></i></div>
+      <div>
+        <div class="stat-num" style="font-size:1.2rem">Bs. {{ datos.totales.costo|floatformat:2 }}</div>
+        <div class="stat-label">Costos totales (Bs.)</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="stat-card">
+      <div class="stat-icon azul"><i class="bi bi-graph-up-arrow"></i></div>
+      <div>
+        <div class="stat-num" style="font-size:1.2rem">Bs. {{ datos.totales.margen_bs|floatformat:2 }}</div>
+        <div class="stat-label">Margen bruto (Bs.)</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="stat-card">
+      <div class="stat-icon {% if datos.totales.margen_pct >= 20 %}verde{% elif datos.totales.margen_pct >= 10 %}naranja{% else %}rojo{% endif %}">
+        <i class="bi bi-percent"></i>
+      </div>
+      <div>
+        <div class="stat-num" style="font-size:1.2rem">{{ datos.totales.margen_pct }}%</div>
+        <div class="stat-label">Margen bruto global</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ── Tabla por producto ── #}
+<div class="card shadow-sm">
+  <div class="card-header fw-bold bg-light d-flex justify-content-between align-items-center">
+    <span><i class="bi bi-bar-chart-line me-2"></i>Margen por producto</span>
+    <span class="text-muted fw-normal small">
+      {{ inicio|date:"d/m/Y" }} — {{ fin|date:"d/m/Y" }}
+    </span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Código</th>
+            <th>Producto</th>
+            <th class="text-center">Unidades</th>
+            <th class="text-end">Ingreso (Bs.)</th>
+            <th class="text-end">Costo unit.</th>
+            <th class="text-end">Costo total</th>
+            <th class="text-end">Margen Bs.</th>
+            <th class="text-center" style="width:120px">Margen %</th>
+            <th class="text-center">Fuente</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in datos.productos %}
+          <tr>
+            <td><code class="small">{{ p.codigo }}</code></td>
+            <td class="fw-semibold">{{ p.nombre }}</td>
+            <td class="text-center">{{ p.unidades }}</td>
+            <td class="text-end">{{ p.ingresos_bs|floatformat:2 }}</td>
+            <td class="text-end text-muted small">{{ p.costo_unit|floatformat:2 }}</td>
+            <td class="text-end">{{ p.costo_total|floatformat:2 }}</td>
+            <td class="text-end fw-semibold {% if p.margen_bs >= 0 %}text-success{% else %}text-danger{% endif %}">
+              {{ p.margen_bs|floatformat:2 }}
+            </td>
+            <td class="text-center">
+              {# Barra visual de margen #}
+              <div class="d-flex align-items-center gap-1">
+                <div class="progress flex-grow-1" style="height:8px; min-width:50px">
+                  <div class="progress-bar {% if p.margen_pct >= 20 %}bg-success{% elif p.margen_pct >= 10 %}bg-warning{% else %}bg-danger{% endif %}"
+                       role="progressbar"
+                       style="width: {% if p.margen_pct > 100 %}100{% elif p.margen_pct < 0 %}0{% else %}{{ p.margen_pct }}{% endif %}%">
+                  </div>
+                </div>
+                <span class="small fw-bold {% if p.margen_pct >= 20 %}text-success{% elif p.margen_pct >= 10 %}text-warning{% else %}text-danger{% endif %}"
+                      style="min-width:42px">
+                  {{ p.margen_pct }}%
+                </span>
+              </div>
+            </td>
+            <td class="text-center">
+              {% if p.fuente_costo == 'compra' %}
+                <span class="badge bg-success-subtle text-success-emphasis">Compra</span>
+              {% else %}
+                <span class="badge bg-warning-subtle text-warning-emphasis" title="Se usó el precio de catálogo como estimado">Catálogo</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light fw-bold">
+          <tr>
+            <td colspan="3">TOTAL</td>
+            <td class="text-end">{{ datos.totales.ingresos|floatformat:2 }}</td>
+            <td></td>
+            <td class="text-end">{{ datos.totales.costo|floatformat:2 }}</td>
+            <td class="text-end {% if datos.totales.margen_bs >= 0 %}text-success{% else %}text-danger{% endif %}">
+              {{ datos.totales.margen_bs|floatformat:2 }}
+            </td>
+            <td class="text-center {% if datos.totales.margen_pct >= 20 %}text-success{% elif datos.totales.margen_pct >= 10 %}text-warning{% else %}text-danger{% endif %}">
+              {{ datos.totales.margen_pct }}%
+            </td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="mt-2 text-muted small">
+  <i class="bi bi-info-circle me-1"></i>
+  <strong>Fuente Compra:</strong> precio tomado de la última compra recibida antes del período.
+  <strong>Fuente Catálogo:</strong> precio de compra actual del producto (estimado). Los cálculos no incluyen IVA ni costos operativos.
+</div>
+
+{% endif %}
+{% endblock %}

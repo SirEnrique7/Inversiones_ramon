@@ -1,0 +1,89 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}Ajustes de inventario — Inversiones Ramón{% endblock %}
+{% block topbar_titulo %}Ajustes de inventario{% endblock %}
+
+{% block topbar_acciones %}
+  <a href="?{% if filter_params %}{{ filter_params }}&{% endif %}export=excel" class="btn btn-sm btn-outline-success">
+    <i class="bi bi-file-earmark-excel me-1"></i>Exportar Excel
+  </a>
+  <a href="{% url 'inventario:crear_ajuste' %}" class="btn btn-sm btn-primary">
+    <i class="bi bi-plus-lg me-1"></i>Nuevo ajuste
+  </a>
+{% endblock %}
+
+{% block contenido %}
+<div class="row g-3 mb-3">
+  <div class="col-sm-4"><div class="card border-start border-4 border-danger"><div class="card-body py-2">
+    <div class="text-muted small">Pérdidas aprobadas (valor al costo)</div>
+    <div class="fs-5 fw-bold text-danger">Bs. {{ resumen.perdidas|floatformat:2 }}</div></div></div></div>
+  <div class="col-sm-4"><div class="card border-start border-4 border-success"><div class="card-body py-2">
+    <div class="text-muted small">Sobrantes / reposiciones (valor)</div>
+    <div class="fs-5 fw-bold text-success">Bs. {{ resumen.sobrantes|floatformat:2 }}</div></div></div></div>
+  <div class="col-sm-4"><div class="card border-start border-4 border-warning"><div class="card-body py-2">
+    <div class="text-muted small">Pendientes de aprobación</div>
+    <div class="fs-5 fw-bold">{{ resumen.pendientes }}</div></div></div></div>
+</div>
+
+<form method="get" class="card card-body mb-3 py-2">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3"><input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Buscar N°, producto o código"></div>
+    <div class="col-md-2">
+      <select name="estado" class="form-select form-select-sm">
+        <option value="">Todos los estados</option>
+        {% for v, l in estados %}<option value="{{ v }}" {% if estado == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select></div>
+    <div class="col-md-2">
+      <select name="motivo" class="form-select form-select-sm">
+        <option value="">Todos los motivos</option>
+        {% for v, l in motivos %}<option value="{{ v }}" {% if motivo == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select></div>
+    <div class="col-md-2"><input type="date" name="desde" value="{{ desde }}" class="form-control form-control-sm"></div>
+    <div class="col-md-2"><input type="date" name="hasta" value="{{ hasta }}" class="form-control form-control-sm"></div>
+    <div class="col-md-1 d-grid"><button class="btn btn-sm btn-primary">Filtrar</button></div>
+  </div>
+</form>
+
+<div class="card">
+  <div class="card-body p-0 table-responsive">
+    {% if ajustes %}
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr>
+        <th>N°</th><th>Fecha</th><th>Producto</th><th>Motivo</th>
+        <th class="text-center">Cantidad</th><th class="text-end">Valor Bs.</th>
+        <th>Estado</th>{% if user.es_admin %}<th>Solicitado por</th>{% endif %}<th></th>
+      </tr></thead>
+      <tbody>
+      {% for a in ajustes %}
+        <tr>
+          <td><code>{{ a.numero }}</code></td>
+          <td class="small">{{ a.fecha_solicitud|date:"d/m/Y H:i" }}</td>
+          <td><a href="{% url 'inventario:detalle_producto' a.producto.pk %}" class="text-decoration-none fw-semibold">{{ a.producto.nombre }}</a></td>
+          <td class="small">{{ a.get_motivo_display }}</td>
+          <td class="text-center fw-bold {% if a.sentido == 'entrada' %}text-success{% else %}text-danger{% endif %}">{% if a.sentido == 'entrada' %}+{% else %}−{% endif %}{{ a.cantidad }}</td>
+          <td class="text-end">{{ a.valor_bs|floatformat:2 }}</td>
+          <td>
+            {% if a.estado == 'pendiente' %}<span class="badge bg-warning text-dark">Pendiente</span>
+            {% elif a.estado == 'aprobado' %}<span class="badge bg-success">Aprobado</span>
+            {% else %}<span class="badge bg-danger">Rechazado</span>{% endif %}
+          </td>
+          {% if user.es_admin %}<td class="small">{{ a.solicitado_por.get_nombre_completo|default:"—" }}</td>{% endif %}
+          <td class="text-end"><a href="{% url 'inventario:detalle_ajuste' a.pk %}" class="btn btn-sm btn-outline-primary">Ver</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="text-center py-5 text-muted"><i class="bi bi-sliders fs-1 d-block mb-2"></i>No hay ajustes con esos filtros.</div>
+    {% endif %}
+  </div>
+  {% if page_obj.has_other_pages %}
+  <div class="card-footer d-flex justify-content-between small">
+    <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+    <span>
+      {% if page_obj.has_previous %}<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}page={{ page_obj.previous_page_number }}">← Anterior</a>{% endif %}
+      {% if page_obj.has_next %}&nbsp;<a href="?{% if filter_params %}{{ filter_params }}&{% endif %}page={{ page_obj.next_page_number }}">Siguiente →</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

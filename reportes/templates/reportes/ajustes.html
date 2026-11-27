@@ -1,0 +1,64 @@
+{% extends 'core/base.html' %}
+{% block titulo %}Mermas y ajustes de inventario{% endblock %}
+{% block topbar_titulo %}Mermas y ajustes de inventario{% endblock %}
+{% block contenido %}
+<div class="card mb-4"><div class="card-body py-2">
+  <form method="get" class="d-flex gap-2 align-items-center flex-wrap">
+    <label class="form-label mb-0 fw-semibold small">Período:</label>
+    <input type="date" name="fecha_inicio" value="{{ inicio|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:160px">
+    <span class="text-muted small">al</span>
+    <input type="date" name="fecha_fin" value="{{ fin|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:160px">
+    <button class="btn btn-sm btn-primary">Aplicar</button>
+    <a href="{% url 'reportes:ajustes' %}" class="btn btn-sm btn-link">Limpiar</a>
+  </form></div></div>
+
+{% if datos %}
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3"><div class="card border-start border-4 border-danger"><div class="card-body py-2">
+    <div class="text-muted small">Pérdidas de inventario</div>
+    <div class="fs-5 fw-bold text-danger">Bs. {{ datos.totales.perdidas_valor|floatformat:2 }}</div>
+    <div class="small text-muted">{{ datos.totales.perdidas_unidades }} unidades</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card border-start border-4 border-success"><div class="card-body py-2">
+    <div class="text-muted small">Sobrantes / reposiciones</div>
+    <div class="fs-5 fw-bold text-success">Bs. {{ datos.totales.sobrantes_valor|floatformat:2 }}</div>
+    <div class="small text-muted">{{ datos.totales.sobrantes_unidades }} unidades</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card border-start border-4 border-primary"><div class="card-body py-2">
+    <div class="text-muted small">Efecto neto en el inventario</div>
+    <div class="fs-5 fw-bold {% if datos.totales.neto < 0 %}text-danger{% else %}text-success{% endif %}">Bs. {{ datos.totales.neto|floatformat:2 }}</div>
+    <div class="small text-muted">{{ datos.totales.n_ajustes }} ajuste(s) aprobados</div></div></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="card border-start border-4 border-warning"><div class="card-body py-2">
+    <div class="text-muted small">Dañado al recibir (reclamable)</div>
+    <div class="fs-5 fw-bold text-warning">Bs. {{ datos.danado_total|floatformat:2 }}</div>
+    <div class="small text-muted">{{ datos.ordenes_con_faltante }} orden(es) cerradas con faltante</div></div></div></div>
+</div>
+{% if datos.totales.pendientes %}
+<div class="alert alert-warning py-2 small"><i class="bi bi-hourglass-split me-1"></i>Hay <strong>{{ datos.totales.pendientes }}</strong> ajuste(s) pendientes de aprobación que aún no están en estas cifras.
+  <a href="{% url 'inventario:lista_ajustes' %}?estado=pendiente">Revisarlos</a></div>
+{% endif %}
+
+<div class="row g-3">
+  <div class="col-lg-6"><div class="card shadow-sm h-100"><div class="card-header fw-bold bg-light">Por motivo</div>
+    <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Motivo</th><th class="text-center">Ajustes</th><th class="text-center">Unid.</th><th class="text-end">Valor Bs.</th></tr></thead>
+      <tbody>{% for m in datos.por_motivo %}
+        <tr><td>{{ m.motivo }} <span class="badge {% if m.sentido == 'salida' %}bg-danger-subtle text-danger{% else %}bg-success-subtle text-success{% endif %}">{% if m.sentido == 'salida' %}−{% else %}+{% endif %}</span></td>
+          <td class="text-center">{{ m.n }}</td><td class="text-center">{{ m.unidades }}</td><td class="text-end">{{ m.valor|floatformat:2 }}</td></tr>
+      {% empty %}<tr><td colspan="4" class="text-center text-muted py-3">Sin ajustes aprobados en el período.</td></tr>{% endfor %}</tbody>
+    </table></div></div></div>
+  <div class="col-lg-6"><div class="card shadow-sm h-100"><div class="card-header fw-bold bg-light">Productos con más pérdida</div>
+    <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Producto</th><th class="text-center">Unid.</th><th class="text-end">Valor Bs.</th></tr></thead>
+      <tbody>{% for p in datos.top_productos %}
+        <tr><td>{{ p.producto__nombre }} <code class="small">{{ p.producto__codigo }}</code></td><td class="text-center">{{ p.unidades }}</td><td class="text-end">{{ p.valor|floatformat:2 }}</td></tr>
+      {% empty %}<tr><td colspan="3" class="text-center text-muted py-3">Sin pérdidas en el período.</td></tr>{% endfor %}</tbody>
+    </table></div></div></div>
+  <div class="col-12"><div class="card shadow-sm"><div class="card-header fw-bold bg-light">Mercancía dañada al recibir, por proveedor</div>
+    <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Proveedor</th><th class="text-center">Unid. dañadas</th><th class="text-end">Valor Bs.</th></tr></thead>
+      <tbody>{% for d in datos.danado_recepcion %}
+        <tr><td>{{ d.recepcion__compra__proveedor__nombre }}</td><td class="text-center">{{ d.unidades }}</td><td class="text-end">{{ d.valor|floatformat:2 }}</td></tr>
+      {% empty %}<tr><td colspan="3" class="text-center text-muted py-3">No llegó mercancía dañada en el período.</td></tr>{% endfor %}</tbody>
+    </table></div></div></div>
+</div>
+{% endif %}
+{% endblock %}

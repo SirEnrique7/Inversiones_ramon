@@ -1,0 +1,66 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}Nuevo ajuste de inventario — Inversiones Ramón{% endblock %}
+{% block topbar_titulo %}Nuevo ajuste de inventario{% endblock %}
+
+{% block contenido %}
+<div class="row justify-content-center"><div class="col-lg-7">
+  <div class="alert alert-info small py-2">
+    <i class="bi bi-info-circle-fill me-1"></i>
+    Use un ajuste para corregir el stock por <strong>merma, daño, pérdida, vencimiento, sobrante o diferencia de conteo</strong>.
+    {% if user.es_admin %}Como administrador, el ajuste se aplica de inmediato y queda auditado.
+    {% else %}El stock <strong>no cambia</strong> hasta que un administrador lo apruebe.{% endif %}
+  </div>
+  <div class="card shadow-sm">
+    <div class="card-header fw-bold">Datos del ajuste</div>
+    <div class="card-body">
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Producto</label>{{ form.producto }}
+          {% for e in form.producto.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <label class="form-label fw-semibold">Motivo</label>{{ form.motivo }}
+            {% for e in form.motivo.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label fw-semibold">{{ form.sentido.label }}</label>{{ form.sentido }}
+            {% for e in form.sentido.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label fw-semibold">Cantidad</label>{{ form.cantidad }}
+            {% for e in form.cantidad.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">{{ form.descripcion.label }}</label>{{ form.descripcion }}
+          {% for e in form.descripcion.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="d-flex gap-2">
+          <button class="btn btn-primary" type="submit"><i class="bi bi-check2-circle me-1"></i>{% if user.es_admin %}Registrar y aplicar{% else %}Enviar a aprobación{% endif %}</button>
+          <a href="{% url 'inventario:lista_ajustes' %}" class="btn btn-outline-secondary">Cancelar</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div></div>
+{% endblock %}
+
+{% block extra_js %}
+{{ reglas_motivo|json_script:"reglas-motivo" }}
+<script>
+const REGLAS = JSON.parse(document.getElementById('reglas-motivo').textContent);
+const selMotivo = document.getElementById('id_motivo');
+const selSentido = document.getElementById('id_sentido');
+function ajustarSentido() {
+  const regla = REGLAS[selMotivo.value];
+  if (!regla) { selSentido.disabled = false; return; }
+  if (regla === 'ambos') { selSentido.disabled = false; if (!selSentido.value) selSentido.value = ''; }
+  else { selSentido.value = regla; selSentido.disabled = false; }
+}
+selMotivo?.addEventListener('change', ajustarSentido);
+ajustarSentido();
+</script>
+{% endblock %}

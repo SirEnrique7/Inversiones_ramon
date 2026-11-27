@@ -1,0 +1,51 @@
+{% extends 'inventario/base.html' %}
+{% block titulo %}{{ conteo.numero }} — Captura{% endblock %}
+{% block topbar_titulo %}Captura de conteo {{ conteo.numero }}{% endblock %}
+{% block topbar_acciones %}
+  <form method="post" action="{% url 'inventario:anular_conteo' conteo.pk %}" class="d-inline"
+        onsubmit="return confirm('¿Anular esta toma? No se modificará ningún stock.');">{% csrf_token %}
+    <button class="btn btn-sm btn-outline-danger">Anular toma</button></form>
+{% endblock %}
+
+{% block contenido %}
+<form method="post">{% csrf_token %}
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+    <div class="small text-muted">Alcance: <strong>{{ conteo.categoria.nombre|default:"Inventario completo" }}</strong> ·
+      Contados: <strong>{{ contados }}</strong> de {{ total }}</div>
+    <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="verSistema">
+      <label class="form-check-label small" for="verSistema">Mostrar stock del sistema (desactivado = conteo ciego)</label></div>
+  </div>
+  <div class="card"><div class="card-body p-0 table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light"><tr><th>Código</th><th>Producto</th><th>Categoría</th>
+        <th class="text-center col-sistema" style="display:none">Sistema</th>
+        <th class="text-center" style="width:140px">Contado</th></tr></thead>
+      <tbody>
+      {% for d in detalles %}
+        <tr>
+          <td><code>{{ d.producto.codigo|default:"—" }}</code></td>
+          <td class="fw-semibold">{{ d.producto.nombre }}</td>
+          <td class="small text-muted">{{ d.producto.categoria.nombre|default:"—" }}</td>
+          <td class="text-center col-sistema text-muted" style="display:none">{{ d.stock_sistema }}</td>
+          <td><input type="number" min="0" name="fisico_{{ d.pk }}" value="{{ d.valor_form }}" class="form-control form-control-sm text-center" placeholder="—"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  <div class="d-flex gap-2 mt-3">
+    <button name="accion" value="guardar" class="btn btn-outline-primary"><i class="bi bi-save me-1"></i>Guardar y continuar después</button>
+    <button name="accion" value="finalizar" class="btn btn-success"
+            onclick="return confirm('Se ajustará el stock del sistema a lo contado. ¿Finalizar la toma?');">
+      <i class="bi bi-check2-all me-1"></i>Finalizar y aplicar diferencias</button>
+  </div>
+  <div class="form-text mt-1">Para finalizar deben estar todos los productos contados (use 0 si no hay unidades).</div>
+</form>
+{% endblock %}
+{% block extra_js %}
+<script>
+document.getElementById('verSistema')?.addEventListener('change', e => {
+  document.querySelectorAll('.col-sistema').forEach(c => c.style.display = e.target.checked ? '' : 'none');
+});
+</script>
+{% endblock %}

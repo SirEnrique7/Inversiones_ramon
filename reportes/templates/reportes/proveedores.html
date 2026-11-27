@@ -1,0 +1,41 @@
+{% extends 'core/base.html' %}
+{% block titulo %}Cumplimiento de proveedores{% endblock %}
+{% block topbar_titulo %}Cumplimiento de proveedores{% endblock %}
+{% block contenido %}
+<div class="card mb-4"><div class="card-body py-2">
+  <form method="get" class="d-flex gap-2 align-items-center flex-wrap">
+    <label class="form-label mb-0 fw-semibold small">Período (fecha de la orden):</label>
+    <input type="date" name="fecha_inicio" value="{{ inicio|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:160px">
+    <span class="text-muted small">al</span>
+    <input type="date" name="fecha_fin" value="{{ fin|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:160px">
+    <button class="btn btn-sm btn-primary">Aplicar</button>
+    <a href="{% url 'reportes:proveedores' %}" class="btn btn-sm btn-link">Limpiar</a>
+  </form></div></div>
+
+{% if datos %}
+<div class="card shadow-sm"><div class="card-header fw-bold bg-light">¿Cuánto de lo pedido entrega realmente cada proveedor?</div>
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <thead class="table-light"><tr><th>Proveedor</th><th class="text-center">Órdenes</th><th class="text-center">Pedido</th>
+      <th class="text-center">Recibido</th><th class="text-center">Dañado</th><th class="text-center">Pendiente</th>
+      <th style="width:190px">Cumplimiento</th><th class="text-center">% dañado</th><th class="text-end">Valor dañado Bs.</th><th class="text-center">Con faltante</th></tr></thead>
+    <tbody>
+    {% for p in datos.proveedores %}
+      <tr>
+        <td class="fw-semibold">{{ p.proveedor }}</td>
+        <td class="text-center">{{ p.ordenes }}{% if p.abiertas %} <span class="badge bg-warning text-dark" title="Órdenes parciales abiertas">{{ p.abiertas }} abierta(s)</span>{% endif %}</td>
+        <td class="text-center">{{ p.pedidas }}</td><td class="text-center">{{ p.recibidas }}</td>
+        <td class="text-center {% if p.danadas %}text-danger fw-bold{% endif %}">{{ p.danadas }}</td>
+        <td class="text-center {% if p.pendientes %}text-danger fw-bold{% endif %}">{{ p.pendientes }}</td>
+        <td><div class="d-flex align-items-center gap-1">
+          <div class="progress flex-grow-1" style="height:8px"><div class="progress-bar {% if p.cumplimiento >= 95 %}bg-success{% elif p.cumplimiento >= 80 %}bg-warning{% else %}bg-danger{% endif %}" style="width:{{ p.cumplimiento }}%"></div></div>
+          <span class="small fw-bold">{{ p.cumplimiento }}%</span></div></td>
+        <td class="text-center">{{ p.pct_danado }}%</td>
+        <td class="text-end">{{ p.valor_danado|floatformat:2 }}</td>
+        <td class="text-center">{{ p.con_faltante }}</td>
+      </tr>
+    {% empty %}<tr><td colspan="10" class="text-center py-4 text-muted">Sin órdenes recibidas en el período.</td></tr>{% endfor %}
+    </tbody>
+  </table></div></div>
+<div class="mt-2 text-muted small"><i class="bi bi-info-circle me-1"></i>Cumplimiento = unidades recibidas en buen estado ÷ unidades pedidas. Ordenado del menos al más cumplidor.</div>
+{% endif %}
+{% endblock %}
